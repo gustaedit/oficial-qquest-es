@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
+import type { Database } from './database.types';
 
 // 1. Captura correta usando o padrão do Vite (import.meta.env e prefixo VITE_)
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || '';
@@ -9,8 +10,8 @@ if (!supabaseUrl || !supabaseAnonKey) {
   console.warn("⚠️ ATENÇÃO OPERADOR: Chaves do Supabase não detectadas no arquivo .env.local ou formato incorreto!");
 }
 
-// 3. Inicialização segura (Se não existirem no .env, passa string vazia para o SDK acusar o erro real)
-export const supabase = createClient(
+// 3. Inicialização segura e tipada (apenas chave pública anon no client-side)
+export const supabase = createClient<Database>(
   supabaseUrl, 
   supabaseAnonKey
 );

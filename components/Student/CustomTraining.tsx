@@ -31,6 +31,7 @@ interface FilterState {
 
 interface CustomTrainingProps {
   tags: Tags;
+  questions?: Question[];
   onStart: (filters: any) => void;
   onCancel: () => void;
   answeredQuestionIds?: string[];
@@ -50,6 +51,7 @@ const DEFAULT_FILTERS: FilterState = {
 
 export const CustomTraining: React.FC<CustomTrainingProps> = ({
   tags,
+  questions,
   onStart,
   onCancel,
   answeredQuestionIds = [],
@@ -65,8 +67,8 @@ export const CustomTraining: React.FC<CustomTrainingProps> = ({
 
   // Mapeia sintonizadamente o lote global de questões para evitar erro ts(2322) de tipo 'unknown'
   const activeQuestions = useMemo<Question[]>(() => {
-    return ((tags as any).questions || []) as Question[];
-  }, [tags]);
+    return (questions ?? (tags as any).questions ?? []) as Question[];
+  }, [questions, tags]);
 
   // ── MAPAS OPERACIONAIS DINÂMICOS COLETADOS DO BANCO REAL ──
   const dynamicBoards = useMemo<string[]>(() => {

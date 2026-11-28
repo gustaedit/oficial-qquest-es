@@ -71,17 +71,22 @@ const parsePackage = (p: any): QuestionPackage => {
   };
 };
 
-export function useStorage() {
+export function useStorage(enabled: boolean = true) {
   const [db, setDb] = useState<AppState>({
     questions: [],
     packages: [],
     tags: INITIAL_TAGS,
     attempts: []
   });
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(enabled);
   const [connectionStatus, setConnectionStatus] = useState<'online' | 'offline' | 'error'>('offline');
 
   const syncWithBackend = useCallback(async () => {
+    if (!enabled) {
+      setLoading(false);
+      return;
+    }
+
     setLoading(true);
     try {
       const { data: tData, error: tError } = await supabase

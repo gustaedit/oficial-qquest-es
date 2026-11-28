@@ -133,8 +133,7 @@ export const QuestionViewer: React.FC<QuestionViewerProps> = ({
     setLikedIds(prev => new Set([...prev, commentId]));
     setComments(prev => prev.map(c => c.id === commentId ? { ...c, likes: c.likes + 1 } : c));
     try {
-      const comment = comments.find(c => c.id === commentId);
-      if (comment) await supabase.from('question_comments').update({ likes: comment.likes + 1 }).eq('id', commentId);
+      await supabase.rpc('increment_comment_like', { p_comment_id: commentId });
     } catch (e) { console.warn(e); }
   };
 

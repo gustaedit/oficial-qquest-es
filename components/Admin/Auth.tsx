@@ -1,15 +1,16 @@
 import React, { useState } from 'react';
 import { 
   Shield, ChevronRight, Loader2, 
-  ExternalLink, AlertCircle, Eye, EyeOff 
+  ArrowLeft, AlertCircle, Eye, EyeOff 
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 
 interface AuthProps {
   onLoginSuccess: () => void;
+  onGoToLanding: () => void;
 }
 
-export const Auth: React.FC<AuthProps> = ({ onLoginSuccess }) => {
+export const Auth: React.FC<AuthProps> = ({ onLoginSuccess, onGoToLanding }) => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -108,18 +109,17 @@ export const Auth: React.FC<AuthProps> = ({ onLoginSuccess }) => {
               <ChevronRight className="w-5 h-5" />
             </button>
 
-            {/* Botão de Solicitar Acesso (Direciona para a compra externa) */}
-            <a 
-              href="https://kim-questoes-lancamento.netlify.app/" // ← INSIRA SEU LINK DE VENDAS AQUI
-              target="_blank" 
-              rel="noopener noreferrer"
-              className="w-full p-4 border border-white/5 rounded-2xl hover:bg-white/[0.02] hover:border-primary/20 transition-all flex flex-col items-center justify-center gap-2 text-center"
+            {/* Botão de Solicitar Acesso (Navegação interna para a Landing Page) */}
+            <button
+              type="button"
+              onClick={onGoToLanding}
+              className="w-full p-4 border border-white/5 rounded-2xl hover:bg-white/[0.02] hover:border-primary/20 transition-all flex flex-col items-center justify-center gap-2 text-center cursor-pointer"
             >
               <div className="flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-primary">
-                <ExternalLink className="w-3 h-3" /> 
+                <ArrowLeft className="w-3 h-3" /> 
                 Não tem uma conta? Adquirir Acesso
               </div>
-            </a>
+            </button>
           </div>
         </form>
       </div>

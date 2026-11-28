@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Target, BarChart3, Shield, Package, LogOut, Sun, Moon, Crosshair, Wifi, WifiOff, User } from 'lucide-react';
+import { Target, BarChart3, Shield, Package, LogOut, Crosshair, Wifi, WifiOff, User } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 
 interface LayoutProps {
@@ -19,14 +19,12 @@ const PAGE_LABELS: Record<string, string> = {
 export const Layout: React.FC<LayoutProps> = ({
   children, currentPage, setCurrentPage, connectionStatus
 }) => {
-  const [isDark, setIsDark] = useState(true);
   const [userEmail, setUserEmail] = useState<string | null>(null);
 
   useEffect(() => {
     // Carrega o tema salvo
     const saved = localStorage.getItem('theme');
     if (saved === 'light') {
-      setIsDark(false);
       document.documentElement.classList.remove('dark');
     }
 
@@ -37,20 +35,6 @@ export const Layout: React.FC<LayoutProps> = ({
     };
     getUser();
   }, []);
-
-  const toggleTheme = () => {
-    setIsDark(prev => {
-      const next = !prev;
-      if (next) {
-        document.documentElement.classList.add('dark');
-        localStorage.setItem('theme', 'dark');
-      } else {
-        document.documentElement.classList.remove('dark');
-        localStorage.setItem('theme', 'light');
-      }
-      return next;
-    });
-  };
 
   const handleLogout = async () => {
     await supabase.auth.signOut();
@@ -75,10 +59,6 @@ export const Layout: React.FC<LayoutProps> = ({
         </nav>
 
         <div className="mt-auto flex flex-col items-center gap-6">
-          {/*Botao de modo escuro*/}
-          {/*<button onClick={toggleTheme} className="p-3 bg-gray-200 dark:bg-white/5 rounded-2xl text-gray-600 dark:text-gray-400 hover:text-primary transition-all">
-            {isDark ? <Sun className="w-6 h-6" /> : <Moon className="w-6 h-6" />}
-          </button>*/}
           <button onClick={handleLogout} title="Sair" className="p-4 text-gray-400 hover:text-red-500 transition-colors">
             <LogOut className="w-6 h-6" />
           </button>
@@ -146,7 +126,7 @@ const SidebarIcon = ({ active, onClick, icon, label }: any) => (
 
 const MobileIcon = ({ active, onClick, icon, label }: any) => (
   <button onClick={onClick} className={`flex flex-col items-center justify-center w-full h-full gap-1 transition-all ${active ? 'text-primary scale-110' : 'text-gray-600 dark:text-gray-500'}`}>
-    {React.isValidElement(icon) ? React.cloneElement(icon as React.ReactElement, { className: 'w-5 h-5' }) : icon}
+    {React.isValidElement(icon) ? React.cloneElement(icon as React.ReactElement<any>, { className: 'w-5 h-5' }) : icon}
     <span className="text-[8px] font-black uppercase tracking-tighter">{label}</span>
   </button>
 );

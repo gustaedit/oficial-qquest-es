@@ -1,0 +1,50 @@
+import React, { useState, useEffect } from 'react';
+import { AnimatePresence } from 'motion/react';
+import { initMercadoPago } from '@mercadopago/sdk-react';
+import { Header } from './Header';
+import { Hero } from './Hero';
+import { Features } from './Features';
+import { Pricing, SelectedPlan } from './Pricing';
+import { FAQ } from './FAQ';
+import { Footer } from './Footer';
+import { CheckoutModal } from '../Checkout/CheckoutModal';
+
+interface LandingPageProps {
+  onGoToLogin: () => void;
+  onAccessGranted: () => void;
+}
+
+let mpInitialized = false;
+
+export const LandingPage: React.FC<LandingPageProps> = ({ onGoToLogin, onAccessGranted }) => {
+  const [selectedPlan, setSelectedPlan] = useState<SelectedPlan | null>(null);
+
+  useEffect(() => {
+    const publicKey = import.meta.env.VITE_MERCADO_PAGO_PUBLIC_KEY;
+    if (!mpInitialized && publicKey) {
+      initMercadoPago(publicKey, { locale: 'pt-BR' });
+      mpInitialized = true;
+    }
+  }, []);
+
+  return (
+    <main className="min-h-screen bg-neutral-950 text-white antialiased">
+      <Header onGoToLogin={onGoToLogin} />
+      <Hero />
+      <Features />
+      <Pricing onSelectPlan={setSelectedPlan} />
+      <FAQ />
+      <Footer />
+
+      <AnimatePresence>
+        {selectedPlan && (
+          <CheckoutModal
+            plan={selectedPlan}
+            onClose={() => setSelectedPlan(null)}
+            onAccessGranted={onAccessGranted}
+          />
+        )}
+      </AnimatePresence>
+    </main>
+  );
+};

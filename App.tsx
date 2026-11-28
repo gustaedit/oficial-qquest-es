@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Layout } from './components/Layout';
 import { useStorage } from './store';
 import { Auth } from './components/Admin/Auth';
+import { LandingPage } from './components/Landing/LandingPage';
 import { PaymentGate } from './components/Student/PaymentGate';
 import { QuestionViewer } from './components/Student/QuestionViewer';
 import { Dashboard as StudentDashboard } from './components/Student/Dashboard';
@@ -23,11 +24,36 @@ const shuffleArray = (array: any[]) => {
 };
 
 const App: React.FC = () => {
-  const { db, loading, connectionStatus, addAttempt } = useStorage();
-
   const [session, setSession] = useState<any>(null);
   const [isPaid, setIsPaid] = useState<boolean>(false);
+  const [accessInfo, setAccessInfo] = useState<{
+    planType: string;
+    expiresAt: string | null;
+    trialExpiresAt: string | null;
+    isPaid: boolean;
+  } | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
+  const [publicView, setPublicView] = useState<'landing' | 'login'>(() =>
+    window.location.pathname === '/login' ? 'login' : 'landing'
+  );
+
+  const navigatePublic = (view: 'landing' | 'login') => {
+    setPublicView(view);
+    const targetPath = view === 'login' ? '/login' : '/';
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState({}, '', `${targetPath}${window.location.search}`);
+    }
+  };
+
+  useEffect(() => {
+    const onPopState = () => {
+      setPublicView(window.location.pathname === '/login' ? 'login' : 'landing');
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const { db, loading, connectionStatus, addAttempt } = useStorage(Boolean(session?.user && isPaid));
 
   const [currentPage, setCurrentPage] = useState<string>('free-study');
   const [activePackageId, setActivePackageId] = useState<string | null>(null);
@@ -47,89 +73,97 @@ const App: React.FC = () => {
     );
   }, [db.attempts, session?.user?.id]);
 
-  // ── VALIDAÇÃO ATUALIZADA: SUPORTE A 3 DIAS DE TESTE GRATUITO ──
+  // ── VALIDAÇÃO SEGURA (SOMENTE LEITURA): PAGAMENTO 365 DIAS OU TRIAL BACKEND ──
   const checkPaymentStatus = async (user: any) => {
     try {
-      // Busca o status de pago e a data de expiração do teste
       const { data, error } = await supabase
         .from('profiles')
-        .select('is_paid, trial_expires_at')
+        .select('is_paid, expires_at, trial_expires_at, plan_type')
         .eq('id', user.id)
         .maybeSingle();
 
-      if (data) {
-        // Se o usuário já pagou, acesso liberado direto
-        if (data.is_paid) {
-          setIsPaid(true);
-          return;
-        }
-
-        // Se ele tem uma data de expiração de teste, verifica se ainda é válida
-        if (data.trial_expires_at) {
-          const expireDate = new Date(data.trial_expires_at).getTime();
-          const now = Date.now();
-          
-          if (now < expireDate) {
-            setIsPaid(true); // Teste ainda ativo!
-            return;
-          }
-        }
-      }
-
-      // Se caiu aqui e a URL tem o link de convite do teste, ativa os 3 dias para ele
-      const urlParams = new URLSearchParams(window.location.search);
-      if (urlParams.get('trial') === 'true') {
-        const threeDaysFromNow = new Date();
-        threeDaysFromNow.setDate(threeDaysFromNow.getDate() + 3);
-
-        // Atualiza o banco dando 3 dias de acesso
-        await supabase
-          .from('profiles')
-          .upsert({ 
-            id: user.id, 
-            trial_expires_at: threeDaysFromNow.toISOString() 
-          });
-
-        setIsPaid(true);
-        // Limpa a URL para ficar estético
-        window.history.replaceState({}, document.title, window.location.pathname);
+      if (error) {
+        console.error('Erro ao validar acesso do aluno:', error.message);
+        setIsPaid(false);
+        setAccessInfo(null);
         return;
       }
 
-      // Caso contrário, bloqueia na tela de pagamento
+      if (data) {
+        const now = Date.now();
+
+        // Acesso pago: is_paid deve ser explicitamente TRUE e expires_at deve existir e estar no futuro
+        const hasPaidAccess =
+          data.is_paid === true &&
+          !!data.expires_at &&
+          now < new Date(data.expires_at).getTime();
+
+        // Acesso trial: trial_expires_at deve existir e estar no futuro
+        const hasTrialAccess =
+          !!data.trial_expires_at &&
+          now < new Date(data.trial_expires_at).getTime();
+
+        const hasAccess = hasPaidAccess || hasTrialAccess;
+
+        console.log('[Auth] Perfil carregado:', {
+          is_paid: data.is_paid,
+          expires_at: data.expires_at,
+          trial_expires_at: data.trial_expires_at,
+          hasPaidAccess,
+          hasTrialAccess,
+          hasAccess,
+        });
+
+        setAccessInfo({
+          planType: data.plan_type ?? 'free',
+          expiresAt: data.expires_at ?? null,
+          trialExpiresAt: data.trial_expires_at ?? null,
+          isPaid: hasPaidAccess,
+        });
+        setIsPaid(hasAccess);
+        return;
+      }
+
+      // Perfil ainda não criado (pode ocorrer logo após o cadastro)
+      console.warn('[Auth] Perfil não encontrado para user.id:', user.id);
+      setAccessInfo(null);
       setIsPaid(false);
-    } catch (e) {
-      // Em caso de falha crítica na requisição, deixa o fallback seguro
+    } catch (err: any) {
+      console.error('[Auth] Exceção em checkPaymentStatus:', err?.message || err);
+      setAccessInfo(null);
       setIsPaid(false);
     }
   };
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
+    let isMounted = true;
+
+    supabase.auth.getSession().then(async ({ data: { session } }) => {
+      if (!isMounted) return;
       setSession(session);
-      if (session?.user) checkPaymentStatus(session.user);
-      setAuthLoading(false);
+      if (session?.user) {
+        await checkPaymentStatus(session.user);
+      } else {
+        setIsPaid(false);
+        setAccessInfo(null);
+      }
+      if (isMounted) setAuthLoading(false);
     });
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event: string, session: any) => {
       setSession(session);
-      if (session?.user) checkPaymentStatus(session.user);
-    });
-    return () => subscription.unsubscribe();
-  }, []);
-
-  useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session);
-      if (session?.user) checkPaymentStatus(session.user);
-      setAuthLoading(false);
+      if (session?.user) {
+        checkPaymentStatus(session.user);
+      } else {
+        setIsPaid(false);
+        setAccessInfo(null);
+      }
     });
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event: string, session: any) => {
-      setSession(session);
-      if (session?.user) checkPaymentStatus(session.user);
-    });
-    return () => subscription.unsubscribe();
+    return () => {
+      isMounted = false;
+      subscription.unsubscribe();
+    };
   }, []);
 
   useEffect(() => {
@@ -277,7 +311,7 @@ const App: React.FC = () => {
 
   const renderStudent = () => {
     if (currentPage === 'performance') return <StudentDashboard attempts={userAttempts} />;
-    if (currentPage === 'profile') return <UserProfile />;
+    if (currentPage === 'profile') return <UserProfile accessInfo={accessInfo} />;
 
     if (currentPage === 'free-study') {
       if (!selectedFilters && !showCustomConfig) {
@@ -293,10 +327,8 @@ const App: React.FC = () => {
       if (showCustomConfig && !selectedFilters) {
         return (
           <CustomTraining
-            tags={{
-              ...db.tags,
-              questions: db.questions as any // ← EXTRA: Injeta a lista total para leitura dinâmica
-            }}
+            tags={db.tags}
+            questions={db.questions}
             userId={session?.user?.id} 
             answeredQuestionIds={userAttempts.map(a => String(a.questionId))} 
             onStart={(f: any) => setSelectedFilters(f)}
@@ -397,8 +429,36 @@ const App: React.FC = () => {
     </div>
   );
 
-  if (!session) return <Auth onLoginSuccess={() => {}} />;
-  if (!isPaid) return <PaymentGate />;
+  if (!session) {
+    if (publicView === 'login') {
+      return (
+        <Auth
+          onLoginSuccess={() => {}}
+          onGoToLanding={() => navigatePublic('landing')}
+        />
+      );
+    }
+    return (
+      <LandingPage
+        onGoToLogin={() => navigatePublic('login')}
+        onAccessGranted={() => {
+          supabase.auth.getSession().then(({ data: { session: s } }) => {
+            setSession(s);
+            if (s?.user) checkPaymentStatus(s.user);
+          });
+        }}
+      />
+    );
+  }
+
+  if (!isPaid) {
+    return (
+      <PaymentGate
+        user={session.user}
+        onAccessGranted={() => checkPaymentStatus(session.user)}
+      />
+    );
+  }
 
   return (
     <Layout currentPage={currentPage} setCurrentPage={resetMission} connectionStatus={connectionStatus}>

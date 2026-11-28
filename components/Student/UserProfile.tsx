@@ -2,8 +2,26 @@ import React, { useState, useEffect } from 'react';
 import { supabase } from '../../lib/supabase';
 import { Mail, Lock, ShieldCheck, CreditCard, RefreshCcw, CheckCircle2, Loader2 } from 'lucide-react';
 
-export const UserProfile: React.FC = () => {
+interface AccessInfo {
+  planType: string;
+  expiresAt: string | null;
+  trialExpiresAt: string | null;
+  isPaid: boolean;
+}
+
+interface UserProfileProps {
+  accessInfo?: AccessInfo | null;
+}
+
+export const UserProfile: React.FC<UserProfileProps> = ({ accessInfo }) => {
   const [user, setUser] = useState<any>(null);
+  const [profile, setProfile] = useState<{
+    aluno_name: string | null;
+    is_paid: boolean;
+    expires_at: string | null;
+    trial_expires_at: string | null;
+    plan_type: string;
+  } | null>(null);
   const [loading, setLoading] = useState(true);
   const [updating, setUpdating] = useState(false);
   const [newPassword, setNewPassword] = useState('');
@@ -13,10 +31,31 @@ export const UserProfile: React.FC = () => {
     const getUserData = async () => {
       const { data: { user } } = await supabase.auth.getUser();
       setUser(user);
+      if (user) {
+        const { data } = await supabase
+          .from('profiles')
+          .select('aluno_name, is_paid, expires_at, trial_expires_at, plan_type')
+          .eq('id', user.id)
+          .maybeSingle();
+        if (data) setProfile(data);
+      }
       setLoading(false);
     };
     getUserData();
   }, []);
+
+  const effectivePaid = profile?.is_paid ?? accessInfo?.isPaid ?? false;
+  const effectiveExpiresAt = profile?.expires_at ?? accessInfo?.expiresAt ?? null;
+  const effectiveTrialExpiresAt = profile?.trial_expires_at ?? accessInfo?.trialExpiresAt ?? null;
+  const activeExpiry = effectivePaid ? effectiveExpiresAt : effectiveTrialExpiresAt;
+  const formattedExpiry = activeExpiry
+    ? new Date(activeExpiry).toLocaleDateString('pt-BR')
+    : null;
+  const planTitle = effectivePaid
+    ? 'Fundador Elite (Anual)'
+    : effectiveTrialExpiresAt
+      ? 'Cortesia Trial (3 Dias)'
+      : 'Acesso Pendente';
 
   const handleUpdatePassword = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -99,7 +138,12 @@ export const UserProfile: React.FC = () => {
           </div>
           <div className="p-6 bg-primary/5 border border-primary/20 rounded-[2rem]">
             <p className="text-[10px] font-black text-primary uppercase mb-1">Status do Plano</p>
-            <h5 className="text-2xl font-black italic uppercase text-gray-900 dark:text-white">Operacional Pro</h5>
+            <h5 className="text-2xl font-black italic uppercase text-gray-900 dark:text-white">{planTitle}</h5>
+            {formattedExpiry && (
+              <p className="text-[11px] font-bold text-gray-500 dark:text-white/50 mt-1">
+                Válido até: <span className="text-primary">{formattedExpiry}</span>
+              </p>
+            )}
             <ul className="mt-4 space-y-2">
               <li className="flex items-center gap-2 text-[9px] font-black uppercase text-gray-400"><CheckCircle2 className="w-3 h-3 text-primary" /> Acesso Total PC-BA</li>
               <li className="flex items-center gap-2 text-[9px] font-black uppercase text-gray-400"><CheckCircle2 className="w-3 h-3 text-primary" /> Simulados Ilimitados</li>

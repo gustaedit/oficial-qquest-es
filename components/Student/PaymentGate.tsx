@@ -1,9 +1,17 @@
 
-import React from 'react';
-import { ShieldAlert, CreditCard, ChevronRight, Zap, CheckCircle2, LogOut } from 'lucide-react';
+import React, { useState } from 'react';
+import { ShieldAlert, CreditCard, Zap, LogOut } from 'lucide-react';
+import { AnimatePresence } from 'motion/react';
 import { supabase } from '../../lib/supabase';
+import { CheckoutModal } from '../Checkout/CheckoutModal';
 
-export const PaymentGate: React.FC = () => {
+interface PaymentGateProps {
+  user: { id: string; email?: string | null };
+  onAccessGranted: () => void;
+}
+
+export const PaymentGate: React.FC<PaymentGateProps> = ({ user, onAccessGranted }) => {
+  const [showCheckout, setShowCheckout] = useState(false);
   const handleLogout = () => supabase.auth.signOut();
 
   return (
@@ -19,33 +27,53 @@ export const PaymentGate: React.FC = () => {
 
           <div className="space-y-4">
             <h1 className="text-4xl md:text-5xl font-black uppercase italic tracking-tighter text-white">Acesso Restrito</h1>
-            <p className="text-white/40 text-[11px] font-black uppercase tracking-[0.4em]">Sua conta ainda não possui autorização de nível operacional</p>
+            <p className="text-white/40 text-[11px] font-black uppercase tracking-[0.4em]">
+              Sua conta ainda não possui autorização ativa ou o período expirou
+            </p>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-left">
-            <Benefit icon={<Zap />} text="Banco de Questões Completo" />
+            <Benefit icon={<Zap />} text="Banco com +2.000 Questões" />
             <Benefit icon={<Zap />} text="Simulados Táticos Ilimitados" />
-            <Benefit icon={<Zap />} text="Inteligência Artificial Ativa" />
+            <Benefit icon={<Zap />} text="Acesso Anual (365 Dias)" />
             <Benefit icon={<Zap />} text="Análise de Desempenho Real" />
           </div>
 
           <div className="pt-6 space-y-4">
             <button 
-              className="w-full py-6 bg-primary text-black font-black uppercase tracking-[0.3em] rounded-2xl shadow-xl shadow-primary/10 hover:scale-[1.02] transition-all flex items-center justify-center gap-3"
-              onClick={() => window.open('https://kim-questoes-lancamento.netlify.app/', '_blank')}
+              type="button"
+              className="w-full py-6 bg-primary text-black font-black uppercase tracking-[0.3em] rounded-2xl shadow-xl shadow-primary/10 hover:scale-[1.02] transition-all flex items-center justify-center gap-3 cursor-pointer"
+              onClick={() => setShowCheckout(true)}
             >
-              Liberar Acesso Agora <CreditCard className="w-5 h-5" />
+              Liberar Acesso (R$ 120,00) <CreditCard className="w-5 h-5" />
             </button>
             
             <button 
+              type="button"
               onClick={handleLogout}
-              className="w-full py-4 text-white/20 hover:text-white transition-colors text-[10px] font-black uppercase tracking-widest flex items-center justify-center gap-2"
+              className="w-full py-4 text-white/20 hover:text-white transition-colors text-[10px] font-black uppercase tracking-widest flex items-center justify-center gap-2 cursor-pointer"
             >
               <LogOut className="w-4 h-4" /> Sair da Conta
             </button>
           </div>
         </div>
       </div>
+
+      <AnimatePresence>
+        {showCheckout && user?.id && user?.email && (
+          <CheckoutModal
+            plan={{
+              id: 'founder_elite_1y',
+              title: 'Plano Fundador Elite (1 Ano)',
+              price: 120.0,
+              isTrial: false,
+            }}
+            initialUser={{ id: user.id, email: user.email }}
+            onClose={() => setShowCheckout(false)}
+            onAccessGranted={onAccessGranted}
+          />
+        )}
+      </AnimatePresence>
     </div>
   );
 };
