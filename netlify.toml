@@ -7,6 +7,30 @@
   node_bundler = "esbuild"
 
 [[redirects]]
+  from = "/api/me/access"
+  to = "/.netlify/functions/me_access"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/questions/answer"
+  to = "/.netlify/functions/questions_answer"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/scenarios/*"
+  to = "/.netlify/functions/scenarios"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/comments/*"
+  to = "/.netlify/functions/comments"
+  status = 200
+  force = true
+
+[[redirects]]
   from = "/api/*"
   to = "/.netlify/functions/:splat"
   status = 200
