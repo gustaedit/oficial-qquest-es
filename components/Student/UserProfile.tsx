@@ -32,6 +32,29 @@ export const UserProfile: React.FC<UserProfileProps> = ({ accessInfo }) => {
       const { data: { user } } = await supabase.auth.getUser();
       setUser(user);
       if (user) {
+        const { data: { session } } = await supabase.auth.getSession();
+        const token = session?.access_token;
+        if (token && token !== 'mock-token') {
+          try {
+            const res = await fetch('/api/me/access', {
+              headers: { Authorization: `Bearer ${token}` },
+            });
+            if (res.ok) {
+              const info = await res.json();
+              setProfile({
+                aluno_name: info.alunoName ?? null,
+                is_paid: Boolean(info.isPaid),
+                expires_at: info.expiresAt ?? null,
+                trial_expires_at: info.trialExpiresAt ?? null,
+                plan_type: info.planType ?? 'free',
+              });
+              setLoading(false);
+              return;
+            }
+          } catch {
+            // fallback below
+          }
+        }
         const { data } = await supabase
           .from('profiles')
           .select('aluno_name, is_paid, expires_at, trial_expires_at, plan_type')
@@ -59,14 +82,14 @@ export const UserProfile: React.FC<UserProfileProps> = ({ accessInfo }) => {
 
   const handleUpdatePassword = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (newPassword.length < 6) {
-      setMessage({ type: 'error', text: 'A senha deve ter pelo menos 6 caracteres.' });
+    if (newPassword.length < 6 || newPassword.length > 128) {
+      setMessage({ type: 'error', text: 'A senha deve ter entre 6 e 128 caracteres.' });
       return;
     }
 
     setUpdating(true);
     const { error } = await supabase.auth.updateUser({ password: newPassword });
-    
+
     if (error) {
       setMessage({ type: 'error', text: error.message });
     } else {
@@ -80,7 +103,7 @@ export const UserProfile: React.FC<UserProfileProps> = ({ accessInfo }) => {
 
   return (
     <div className="max-w-4xl mx-auto space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
-      
+
       {/* CARD DE IDENTIDADE */}
       <div className="bg-white dark:bg-white/[0.03] border border-gray-300 dark:border-white/10 p-8 rounded-[2.5rem] flex flex-col md:flex-row items-center gap-8">
         <div className="w-20 h-20 bg-primary flex items-center justify-center rounded-3xl shadow-lg shadow-primary/20">
@@ -100,7 +123,7 @@ export const UserProfile: React.FC<UserProfileProps> = ({ accessInfo }) => {
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-        
+
         {/* SEGURANÇA */}
         <section className="bg-white dark:bg-white/[0.03] border border-gray-300 dark:border-white/10 p-8 rounded-[2.5rem] space-y-6">
           <div className="flex items-center gap-4">
@@ -110,21 +133,25 @@ export const UserProfile: React.FC<UserProfileProps> = ({ accessInfo }) => {
 
           <form onSubmit={handleUpdatePassword} className="space-y-4">
             <div className="space-y-2">
-              <label className="text-[10px] font-black uppercase text-gray-400 ml-2">Nova Senha</label>
-              <input 
-                type="password" 
-                value={newPassword} 
+              <label htmlFor="profile-new-password" className="block text-[10px] font-black uppercase text-gray-500 dark:text-gray-300 ml-2">
+                Nova Senha
+              </label>
+              <input
+                id="profile-new-password"
+                type="password"
+                autoComplete="new-password"
+                value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
-                className="w-full bg-gray-100 dark:bg-black/40 border border-gray-300 dark:border-white/10 p-4 rounded-2xl outline-none focus:border-primary text-sm"
+                className="w-full bg-gray-100 dark:bg-black/40 border border-gray-300 dark:border-white/10 p-4 rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-primary text-sm"
                 placeholder="Introduza a nova senha"
               />
             </div>
             {message.text && (
-              <div className={`p-4 rounded-xl text-[10px] font-black uppercase ${message.type === 'success' ? 'bg-emerald-500/10 text-emerald-500' : 'bg-red-500/10 text-red-500'}`}>
+              <div role="alert" className={`p-4 rounded-xl text-[10px] font-black uppercase ${message.type === 'success' ? 'bg-emerald-500/10 text-emerald-500' : 'bg-red-500/10 text-red-500'}`}>
                 {message.text}
               </div>
             )}
-            <button disabled={updating} className="w-full py-4 bg-primary text-black font-black uppercase text-[10px] tracking-widest rounded-2xl hover:brightness-110 transition-all flex items-center justify-center gap-2">
+            <button disabled={updating} className="w-full py-4 bg-primary text-black font-black uppercase text-[10px] tracking-widest rounded-2xl hover:brightness-110 transition-all flex items-center justify-center gap-2 cursor-pointer">
               {updating ? <RefreshCcw className="w-4 h-4 animate-spin" /> : 'Atualizar Credenciais'}
             </button>
           </form>

@@ -2,10 +2,11 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Question, UserAttempt } from '../../types';
 import {
   ChevronRight, ChevronLeft, Check, X, Cpu, MessageSquare,
-  Star, AlertTriangle, BookOpen, Target, ArrowRight, Clock,
+  BookOpen, Target, ArrowRight, Clock,
   Scissors, Send, ThumbsUp, User, Loader2
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
+import { createCommentSchema, submitAnswerSchema } from '../../lib/validation';
 
 interface Comment {
   id: string;
@@ -44,6 +45,13 @@ export const QuestionViewer: React.FC<QuestionViewerProps> = ({
   const [showComments, setShowComments] = useState(false);
   const [likedIds, setLikedIds] = useState<Set<string>>(new Set());
 
+  const [revealedAnswers, setRevealedAnswers] = useState<
+    Record<string, { correctOptionId: string; comment: string }>
+  >({});
+  const [submittingAnswer, setSubmittingAnswer] = useState(false);
+  const [answerError, setAnswerError] = useState('');
+  const [commentError, setCommentError] = useState('');
+
   const currentQuestion = questions[currentIndex]
     ? (() => {
         const q = questions[currentIndex];
@@ -66,8 +74,10 @@ export const QuestionViewer: React.FC<QuestionViewerProps> = ({
             text: String(text),
           }));
         } else { opts = []; }
-        const correctId = q.correctOptionId ? q.correctOptionId.toLowerCase() : '';
-        return { ...q, options: opts, correctOptionId: correctId };
+        const revealed = revealedAnswers[q.id];
+        const correctId = (revealed?.correctOptionId || q.correctOptionId || '').toLowerCase();
+        const comment = revealed?.comment ?? q.comment ?? '';
+        return { ...q, options: opts, correctOptionId: correctId, comment };
       })()
     : null;
 
@@ -93,38 +103,74 @@ export const QuestionViewer: React.FC<QuestionViewerProps> = ({
   const loadComments = async () => {
     if (!currentQuestion) return;
     setLoadingComments(true);
+    setCommentError('');
     try {
-      const { data } = await supabase
-        .from('question_comments')
-        .select('*')
-        .eq('questionId', currentQuestion.id)
-        .not('id', 'like', 'bizu_%')
-        .not('id', 'like', 'fav_%')
-        .order('likes', { ascending: false })
-        .limit(20);
-      if (data) setComments(data);
-    } catch (e) { console.warn('Erro ao carregar comentários', e); }
+      const { data: { session } } = await supabase.auth.getSession();
+      const token = session?.access_token;
+      if (token && token !== 'mock-token') {
+        const res = await fetch(`/api/comments?questionId=${encodeURIComponent(currentQuestion.id)}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (res.ok) {
+          const payload = await res.json();
+          setComments(Array.isArray(payload.comments) ? payload.comments : []);
+        }
+      }
+    } catch (e) {
+      console.warn('Erro ao carregar comentários', e);
+    }
     setLoadingComments(false);
   };
 
-  const submitComment = async () => {
-    if (!newComment.trim() || !currentQuestion) return;
+  const submitComment = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!currentQuestion) return;
+    setCommentError('');
+
+    const parsed = createCommentSchema.safeParse({
+      questionId: currentQuestion.id,
+      text: newComment.trim(),
+    });
+    if (!parsed.success) {
+      setCommentError(parsed.error.issues[0]?.message || 'Comentário inválido.');
+      return;
+    }
+
     setSendingComment(true);
     try {
       const { data: { session } } = await supabase.auth.getSession();
-      const email = session?.user?.email || 'anônimo';
-      const comment: Comment = {
-        id: `comm_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`,
-        questionId: currentQuestion.id,
-        userEmail: email,
-        text: newComment.trim(),
-        likes: 0,
-        createdAt: Date.now(),
-      };
-      await supabase.from('question_comments').insert([comment]);
-      setComments(prev => [comment, ...prev]);
+      const token = session?.access_token;
+      if (token && token !== 'mock-token') {
+        const res = await fetch('/api/comments', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify(parsed.data),
+        });
+        const payload = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(payload.error || 'Erro ao enviar comentário');
+        }
+        if (payload.comment) {
+          setComments(prev => [payload.comment, ...prev]);
+        }
+      } else {
+        const comment: Comment = {
+          id: `comm_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+          questionId: currentQuestion.id,
+          userEmail: session?.user?.email || 'operador',
+          text: parsed.data.text,
+          likes: 0,
+          createdAt: Date.now(),
+        };
+        setComments(prev => [comment, ...prev]);
+      }
       setNewComment('');
-    } catch (e) { console.warn('Erro ao enviar comentário', e); }
+    } catch (err: any) {
+      setCommentError(err?.message || 'Não foi possível enviar o comentário.');
+    }
     setSendingComment(false);
   };
 
@@ -133,8 +179,17 @@ export const QuestionViewer: React.FC<QuestionViewerProps> = ({
     setLikedIds(prev => new Set([...prev, commentId]));
     setComments(prev => prev.map(c => c.id === commentId ? { ...c, likes: c.likes + 1 } : c));
     try {
-      await supabase.rpc('increment_comment_like', { p_comment_id: commentId });
-    } catch (e) { console.warn(e); }
+      const { data: { session } } = await supabase.auth.getSession();
+      const token = session?.access_token;
+      if (token && token !== 'mock-token') {
+        await fetch(`/api/comments/${encodeURIComponent(commentId)}/like`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+        });
+      }
+    } catch (e) {
+      console.warn(e);
+    }
   };
 
   const formatTime = (totalSeconds: number) => {
@@ -144,31 +199,78 @@ export const QuestionViewer: React.FC<QuestionViewerProps> = ({
   };
 
   const handleConfirm = async () => {
-    if (!selectedOptionId || hasAnswered || !currentQuestion) return;
-    const isCorrect = selectedOptionId === currentQuestion.correctOptionId;
-    const timeSpent = Date.now() - startTimeRef.current;
+    if (!selectedOptionId || hasAnswered || !currentQuestion || submittingAnswer) return;
+    setAnswerError('');
 
-    const { data: { session } } = await supabase.auth.getSession();
-
-    setAnswers(prev => ({
-        ...prev,
-        [currentQuestion.id]: selectedOptionId
-    }));
-
-    setShowSolution(true);
-    
-    onAnswer({
-      id: Math.random().toString(36).substr(2, 9),
+    const parsed = submitAnswerSchema.safeParse({
       questionId: currentQuestion.id,
-      userId: session?.user?.id,
       selectedOptionId,
-      isCorrect,
-      timestamp: Date.now(),
-      timeSpent,
-      discipline: currentQuestion.discipline,
-      topic: currentQuestion.topic,
-      isAI: currentQuestion.isAI,
     });
+    if (!parsed.success) {
+      setAnswerError('Alternativa selecionada inválida.');
+      return;
+    }
+
+    setSubmittingAnswer(true);
+    try {
+      const timeSpent = Date.now() - startTimeRef.current;
+      const { data: { session } } = await supabase.auth.getSession();
+      const token = session?.access_token;
+
+      let resolvedCorrectId = currentQuestion.correctOptionId;
+      let resolvedComment = currentQuestion.comment || '';
+      let isCorrect = selectedOptionId.toLowerCase() === resolvedCorrectId.toLowerCase();
+
+      if (token && token !== 'mock-token') {
+        const res = await fetch('/api/questions/answer', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify(parsed.data),
+        });
+        const payload = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(payload.error || 'Erro ao validar resposta.');
+        }
+        resolvedCorrectId = String(payload.correctOptionId || '').toLowerCase();
+        resolvedComment = String(payload.comment || '');
+        isCorrect = Boolean(payload.isCorrect);
+      }
+
+      setRevealedAnswers(prev => ({
+        ...prev,
+        [currentQuestion.id]: {
+          correctOptionId: resolvedCorrectId,
+          comment: resolvedComment,
+        },
+      }));
+
+      setAnswers(prev => ({
+        ...prev,
+        [currentQuestion.id]: selectedOptionId,
+      }));
+
+      setShowSolution(true);
+
+      onAnswer({
+        id: Math.random().toString(36).slice(2, 11),
+        questionId: currentQuestion.id,
+        userId: session?.user?.id,
+        selectedOptionId,
+        isCorrect,
+        timestamp: Date.now(),
+        timeSpent,
+        discipline: currentQuestion.discipline,
+        topic: currentQuestion.topic,
+        isAI: currentQuestion.isAI,
+      });
+    } catch (err: any) {
+      setAnswerError(err?.message || 'Erro ao enviar resposta.');
+    } finally {
+      setSubmittingAnswer(false);
+    }
   };
 
   const goToQuestion = (newIndex: number) => {
@@ -306,6 +408,8 @@ export const QuestionViewer: React.FC<QuestionViewerProps> = ({
                     </button>
                     {!hasAnswered && (
                       <button
+                        type="button"
+                        aria-label={isCut ? `Restaurar alternativa ${String.fromCharCode(65 + idx)}` : `Riscar alternativa ${String.fromCharCode(65 + idx)}`}
                         onClick={(e) => {
                           e.stopPropagation();
                           setCutOptions(prev => {
@@ -339,21 +443,26 @@ export const QuestionViewer: React.FC<QuestionViewerProps> = ({
 
         {!hasAnswered ? (
           <button 
+            type="button"
             onClick={handleConfirm} 
-            disabled={!selectedOptionId} 
+            disabled={!selectedOptionId || submittingAnswer} 
             className={`flex-1 w-full py-8 ${currentQuestion?.isAI ? 'bg-cyan-500 shadow-cyan-500/20' : 'bg-primary shadow-primary/20'} text-black font-black uppercase tracking-[0.4em] text-sm rounded-[2.5rem] shadow-2xl hover:scale-[1.02] transition-all disabled:opacity-20 flex items-center justify-center gap-4 active:scale-95`}
           >
-            CONFIRMAR <ArrowRight className="w-6 h-6" />
+            {submittingAnswer ? <Loader2 className="w-6 h-6 animate-spin" /> : <>CONFIRMAR <ArrowRight className="w-6 h-6" /></>}
           </button>
         ) : (
           <div className="flex-1 w-full flex flex-col sm:flex-row gap-4">
             <button 
+              type="button"
+              aria-expanded={showSolution}
               onClick={() => { setShowSolution(s => !s); setShowComments(false); }} 
               className="flex-1 px-8 py-6 border-2 border-gray-900 dark:border-white/10 font-black uppercase tracking-widest text-[10px] rounded-[2rem] flex items-center justify-center gap-3 hover:bg-white dark:hover:bg-white/5 transition-all text-gray-900 dark:text-white"
             >
               <BookOpen className="w-5 h-5" /> {showSolution ? 'Fechar' : 'Fundamentação'}
             </button>
             <button 
+              type="button"
+              aria-expanded={showComments}
               onClick={() => { setShowComments(s => !s); setShowSolution(false); }} 
               className="flex-1 px-8 py-6 border-2 border-blue-500/40 text-blue-600 dark:text-blue-400 font-black uppercase tracking-widest text-[10px] rounded-[2rem] flex items-center justify-center gap-3 hover:bg-blue-500/5 transition-all"
             >
@@ -365,6 +474,7 @@ export const QuestionViewer: React.FC<QuestionViewerProps> = ({
       
         {/* Botão Próxima / Finalizar Simulado */}
 <button 
+  type="button"
   onClick={() => {
     if (currentIndex === questions.length - 1) {
       if (onFinishSimulado) onFinishSimulado();
@@ -379,7 +489,86 @@ export const QuestionViewer: React.FC<QuestionViewerProps> = ({
 </button>
       </div>
 
-      {/* BLOCOS DE FUNDAMENTAÇÃO E COMENTÁRIOS IGUAIS AO SEU... (omitidos para poupar espaço) */}
+      {answerError && (
+        <div role="alert" className="mt-4 p-4 rounded-2xl bg-red-500/10 border border-red-500/30 text-red-500 text-xs font-bold text-center">
+          {answerError}
+        </div>
+      )}
+
+      {hasAnswered && showSolution && (
+        <section aria-label="Fundamentação do gabarito" className="mt-8 p-8 bg-white dark:bg-white/[0.03] border border-gray-300 dark:border-white/10 rounded-[2.5rem] space-y-3 animate-in fade-in duration-300">
+          <div className="flex items-center gap-2 text-primary text-xs font-black uppercase tracking-widest">
+            <BookOpen className="w-4 h-4" /> Fundamentação Oficial — Gabarito {currentQuestion.correctOptionId.toUpperCase()}
+          </div>
+          <p className="text-sm leading-relaxed text-gray-700 dark:text-neutral-300 whitespace-pre-line">
+            {currentQuestion.comment || 'Sem comentário cadastrado para esta questão.'}
+          </p>
+        </section>
+      )}
+
+      {hasAnswered && showComments && (
+        <section aria-label="Comentários dos alunos" className="mt-8 p-8 bg-white dark:bg-white/[0.03] border border-gray-300 dark:border-white/10 rounded-[2.5rem] space-y-6 animate-in fade-in duration-300">
+          <form onSubmit={submitComment} className="flex flex-col sm:flex-row gap-3">
+            <label htmlFor="question-comment-input" className="sr-only">Adicionar comentário ou bizu</label>
+            <input
+              id="question-comment-input"
+              type="text"
+              value={newComment}
+              onChange={(e) => { setNewComment(e.target.value); setCommentError(''); }}
+              placeholder="Compartilhe um bizu ou resumo com a turma..."
+              maxLength={1000}
+              className="flex-1 bg-gray-100 dark:bg-black/40 border border-gray-300 dark:border-white/10 rounded-2xl px-4 py-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            />
+            <button
+              type="submit"
+              disabled={sendingComment || !newComment.trim()}
+              className="px-6 py-3 bg-primary text-black font-black text-xs uppercase tracking-wider rounded-2xl flex items-center justify-center gap-2 disabled:opacity-40 cursor-pointer"
+            >
+              {sendingComment ? <Loader2 className="w-4 h-4 animate-spin" /> : <><Send className="w-4 h-4" /> Enviar</>}
+            </button>
+          </form>
+
+          {commentError && (
+            <p role="alert" className="text-xs font-bold text-red-500">{commentError}</p>
+          )}
+
+          {loadingComments ? (
+            <div className="flex justify-center py-6">
+              <Loader2 className="w-6 h-6 animate-spin text-primary" />
+            </div>
+          ) : comments.length === 0 ? (
+            <p className="text-xs text-gray-500 dark:text-neutral-400 text-center py-4">
+              Nenhum bizu registrado ainda para esta questão.
+            </p>
+          ) : (
+            <ul className="space-y-3">
+              {comments.map((c) => (
+                <li key={c.id} className="p-4 rounded-2xl bg-gray-100/70 dark:bg-black/30 border border-gray-200 dark:border-white/5 flex items-start justify-between gap-4">
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex items-center gap-2 text-[10px] font-black uppercase text-gray-500 dark:text-neutral-400">
+                      <User className="w-3 h-3 text-primary" />
+                      <span className="truncate">{c.userEmail.split('@')[0]}</span>
+                    </div>
+                    <p className="text-sm text-gray-800 dark:text-neutral-200 break-words">{c.text}</p>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label={`Curtir comentário (${c.likes} curtidas)`}
+                    onClick={() => likeComment(c.id)}
+                    className={`shrink-0 px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                      likedIds.has(c.id)
+                        ? 'border-primary bg-primary/10 text-primary'
+                        : 'border-gray-300 dark:border-white/10 text-gray-500 dark:text-neutral-400 hover:border-primary'
+                    }`}
+                  >
+                    <ThumbsUp className="w-3.5 h-3.5" /> {c.likes}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
     </div>
   );
 };

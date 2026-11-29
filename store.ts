@@ -15,16 +15,15 @@ const parseQuestion = (q: any): Question => {
 
   if (Array.isArray(raw)) {
     if (raw.length > 0 && raw[0]?.text !== undefined) {
-      options = raw; // já no formato correto
+      options = raw;
     } else {
       options = raw.map((text: string, i: number) => ({
-        id: String.fromCharCode(97 + i), // a, b, c...
-        label: String.fromCharCode(65 + i), // A, B, C...
+        id: String.fromCharCode(97 + i),
+        label: String.fromCharCode(65 + i),
         text: String(text),
       }));
     }
   } else if (raw && typeof raw === 'object') {
-    // Formato banco: { "A": "texto", "B": "texto" }
     options = Object.entries(raw).map(([label, text]) => ({
       id: label.toLowerCase(),
       label: label.toUpperCase(),
@@ -34,7 +33,6 @@ const parseQuestion = (q: any): Question => {
     options = [];
   }
 
-  // ── PROTEÇÃO TÁTICA: Normalização e Conversão de IDs do CSV ──
   const normalizedOptions = options.map((opt: any) => ({
     ...opt,
     id: String(opt.id).toLowerCase()
@@ -44,17 +42,17 @@ const parseQuestion = (q: any): Question => {
     ? String(q.correctOptionId).toLowerCase()
     : '';
 
-  return { 
-    ...q, 
-    id: String(q.id), 
-    options: normalizedOptions, 
-    correctOptionId 
+  return {
+    ...q,
+    id: String(q.id),
+    options: normalizedOptions,
+    correctOptionId
   };
 };
 
 const parsePackage = (p: any): QuestionPackage => {
   let rawIds: any[] = [];
-  
+
   if (typeof p.questionIds === 'string') {
     try { rawIds = JSON.parse(p.questionIds); } catch { rawIds = []; }
   } else if (Array.isArray(p.questionIds)) {
@@ -67,7 +65,7 @@ const parsePackage = (p: any): QuestionPackage => {
     questionIds: rawIds.map((id: any) => String(id)),
     year: p.year || 'OFICIAL',
     institution: p.institution || 'PROVA',
-    duration_minutes: p.duration_minutes || 270 
+    duration_minutes: p.duration_minutes || 270
   };
 };
 
@@ -89,37 +87,30 @@ export function useStorage(enabled: boolean = true) {
 
     setLoading(true);
     try {
-      const { data: tData, error: tError } = await supabase
-        .from('tags')
-        .select('*')
-        .eq('id', 'global_config')
-        .maybeSingle();
+      const { data: { session } } = await supabase.auth.getSession();
+      const token = session?.access_token;
 
-      if (tError) {
-        setConnectionStatus('error');
-      } else {
-        setConnectionStatus('online');
+      let loadedQuestions: any[] = [];
+      let loadedPackages: any[] = [];
+      let loadedTags: Tags = INITIAL_TAGS;
+      let status: 'online' | 'offline' | 'error' = 'offline';
+
+      if (token && token !== 'mock-token') {
+        const res = await fetch('/api/questions', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (res.ok) {
+          const payload = await res.json();
+          loadedQuestions = Array.isArray(payload.questions) ? payload.questions : [];
+          loadedPackages = Array.isArray(payload.packages) ? payload.packages : [];
+          loadedTags = payload.tags || INITIAL_TAGS;
+          status = 'online';
+        } else {
+          status = 'error';
+        }
       }
 
-      // ── BUSCA DE QUESTÕES DINÂMICA EM PARALELO AUTO-INCREMENTAL ──
-      // Faz o download de múltiplos blocos simultâneos prevendo expansões massivas
-      const [qRes1, qRes2, qRes3, qRes4, qRes5, pRes] = await Promise.all([
-        supabase.from('questions').select('*').range(0, 999).order('createdAt', { ascending: false }),
-        supabase.from('questions').select('*').range(1000, 1999).order('createdAt', { ascending: false }),
-        supabase.from('questions').select('*').range(2000, 2999).order('createdAt', { ascending: false }),
-        supabase.from('questions').select('*').range(3000, 3999).order('createdAt', { ascending: false }),
-        supabase.from('questions').select('*').range(4000, 4999).order('createdAt', { ascending: false }),
-        supabase.from('packages').select('*')
-      ]);
-
-      // Unifica todos os blocos de dados sem deixar lacunas
-      const allQuestionsData = [
-        ...(qRes1.data || []),
-        ...(qRes2.data || []),
-        ...(qRes3.data || []),
-        ...(qRes4.data || []),
-        ...(qRes5.data || [])
-      ];
+      setConnectionStatus(status);
 
       const localAttemptsRaw = localStorage.getItem('operacao_backlogs');
       let localAttempts: any[] = [];
@@ -128,11 +119,11 @@ export function useStorage(enabled: boolean = true) {
       }
 
       setDb({
-        questions: (allQuestionsData.length > 0)
-          ? allQuestionsData.map(parseQuestion)
+        questions: (loadedQuestions.length > 0)
+          ? loadedQuestions.map(parseQuestion)
           : INITIAL_QUESTIONS.map(parseQuestion),
-        packages: (pRes.data && pRes.data.length > 0)
-          ? pRes.data.map(parsePackage)
+        packages: (loadedPackages.length > 0)
+          ? loadedPackages.map(parsePackage)
           : INITIAL_PACKAGES.map(parsePackage),
         attempts: localAttempts.map(a => ({
           ...a,
@@ -140,63 +131,31 @@ export function useStorage(enabled: boolean = true) {
           questionId: String(a.questionId || ''),
           userId: String(a.userId || '')
         })),
-        tags: tData || INITIAL_TAGS
+        tags: loadedTags
       });
-
-    } catch (error) {
+    } catch {
       setConnectionStatus('error');
+      setDb(prev => ({
+        ...prev,
+        questions: prev.questions.length > 0 ? prev.questions : INITIAL_QUESTIONS.map(parseQuestion),
+        packages: prev.packages.length > 0 ? prev.packages : INITIAL_PACKAGES.map(parsePackage),
+      }));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [enabled]);
 
   useEffect(() => {
     syncWithBackend();
   }, [syncWithBackend]);
 
-  const addQuestion = async (q: Question) => {
-    const { error } = await supabase.from('questions').insert([q]);
-    if (error) return false;
-    setDb(prev => ({ ...prev, questions: [parseQuestion(q), ...prev.questions] }));
-    return true;
-  };
-
-  const updateQuestion = async (q: Question) => {
-    const { error } = await supabase.from('questions').update(q).eq('id', q.id);
-    if (error) return false;
-    setDb(prev => ({
-      ...prev,
-      questions: prev.questions.map(item => item.id === q.id ? parseQuestion(q) : item)
-    }));
-    return true;
-  };
-
-  const deleteQuestion = async (id: string) => {
-    const { error } = await supabase.from('questions').delete().eq('id', id);
-    if (!error) {
-      setDb(prev => ({ ...prev, questions: prev.questions.filter(q => q.id !== id) }));
-      return true;
-    }
-    return false;
-  };
-
-  const updateTags = async (t: Tags) => {
-    const { error } = await supabase.from('tags').upsert([{ id: 'global_config', ...t }]);
-    if (!error) setDb(prev => ({ ...prev, tags: t }));
-  };
-
-  const addPackage = async (p: QuestionPackage) => {
-    const { error } = await supabase.from('packages').insert([p]);
-    if (!error) setDb(prev => ({ ...prev, packages: [parsePackage(p), ...prev.packages] }));
-  };
-
   const addAttempt = async (a: UserAttempt) => {
     setDb(prev => {
       const updatedAttempts = [a, ...prev.attempts];
       localStorage.setItem('operacao_backlogs', JSON.stringify(updatedAttempts));
-      return { 
-        ...prev, 
-        attempts: updatedAttempts 
+      return {
+        ...prev,
+        attempts: updatedAttempts
       };
     });
   };
@@ -205,11 +164,6 @@ export function useStorage(enabled: boolean = true) {
     db,
     loading,
     connectionStatus,
-    addQuestion,
-    updateQuestion,
-    deleteQuestion,
-    updateTags,
-    addPackage,
     addAttempt,
     refresh: syncWithBackend
   };

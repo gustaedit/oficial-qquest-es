@@ -75,3 +75,8 @@ input, textarea, select {
 .dark input, .dark textarea, .dark select {
   background-color: rgba(255, 255, 255, 0.05) !important;
 }
+
+:focus-visible {
+  outline: 2px solid #FACC15;
+  outline-offset: 2px;
+}

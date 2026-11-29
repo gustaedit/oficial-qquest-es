@@ -2,17 +2,21 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Layout } from './components/Layout';
 import { useStorage } from './store';
 import { Auth } from './components/Admin/Auth';
+import { ForgotPassword } from './components/Admin/ForgotPassword';
+import { ResetPassword } from './components/Admin/ResetPassword';
 import { LandingPage } from './components/Landing/LandingPage';
+import { LegalPages } from './components/Legal/LegalPages';
+import { CookieBanner } from './components/Legal/CookieBanner';
 import { PaymentGate } from './components/Student/PaymentGate';
 import { QuestionViewer } from './components/Student/QuestionViewer';
 import { Dashboard as StudentDashboard } from './components/Student/Dashboard';
 import { TargetSelector } from './components/Student/TargetSelector';
 import { CustomTraining } from './components/Student/CustomTraining';
-import { UserProfile } from './components/Student/UserProfile'; 
+import { UserProfile } from './components/Student/UserProfile';
 import { SimuladosPage } from './components/Student/SimuladosPage';
 import { supabase } from './lib/supabase';
-import { UserAttempt, Question } from './types'; 
-import { Shield, Loader2, History, Clock, Target, Award, BarChart3, ChevronLeft } from 'lucide-react';
+import { UserAttempt, Question } from './types';
+import { Loader2, History, Clock, Target, Award, BarChart3, ChevronLeft } from 'lucide-react';
 
 const shuffleArray = (array: any[]) => {
   const newArray = [...array];
@@ -21,6 +25,26 @@ const shuffleArray = (array: any[]) => {
     [newArray[i], newArray[j]] = [newArray[j], newArray[i]];
   }
   return newArray;
+};
+
+type PublicView = 'landing' | 'login' | 'forgot-password' | 'reset-password' | 'privacy' | 'terms';
+
+function resolvePathView(pathname: string): PublicView {
+  if (pathname === '/login') return 'login';
+  if (pathname === '/esqueci-senha') return 'forgot-password';
+  if (pathname === '/redefinir-senha') return 'reset-password';
+  if (pathname === '/privacidade') return 'privacy';
+  if (pathname === '/termos') return 'terms';
+  return 'landing';
+}
+
+const VIEW_PATHS: Record<PublicView, string> = {
+  landing: '/',
+  login: '/login',
+  'forgot-password': '/esqueci-senha',
+  'reset-password': '/redefinir-senha',
+  privacy: '/privacidade',
+  terms: '/termos',
 };
 
 const App: React.FC = () => {
@@ -33,13 +57,13 @@ const App: React.FC = () => {
     isPaid: boolean;
   } | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
-  const [publicView, setPublicView] = useState<'landing' | 'login'>(() =>
-    window.location.pathname === '/login' ? 'login' : 'landing'
+  const [publicView, setPublicView] = useState<PublicView>(() =>
+    resolvePathView(window.location.pathname)
   );
 
-  const navigatePublic = (view: 'landing' | 'login') => {
+  const navigatePublic = (view: PublicView) => {
     setPublicView(view);
-    const targetPath = view === 'login' ? '/login' : '/';
+    const targetPath = VIEW_PATHS[view] || '/';
     if (window.location.pathname !== targetPath) {
       window.history.pushState({}, '', `${targetPath}${window.location.search}`);
     }
@@ -47,7 +71,7 @@ const App: React.FC = () => {
 
   useEffect(() => {
     const onPopState = () => {
-      setPublicView(window.location.pathname === '/login' ? 'login' : 'landing');
+      setPublicView(resolvePathView(window.location.pathname));
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -73,61 +97,65 @@ const App: React.FC = () => {
     );
   }, [db.attempts, session?.user?.id]);
 
-  // ── VALIDAÇÃO SEGURA (SOMENTE LEITURA): PAGAMENTO 365 DIAS OU TRIAL BACKEND ──
-  const checkPaymentStatus = async (user: any) => {
+  // ── VALIDAÇÃO SEGURA NO SERVIDOR (getUser + /api/me/access) ──────────────
+  const checkPaymentStatus = async (user: any, activeSession?: any) => {
     try {
+      const currentSession = activeSession ?? (await supabase.auth.getSession()).data.session;
+      const token = currentSession?.access_token;
+
+      if (token && token !== 'mock-token') {
+        const res = await fetch('/api/me/access', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (res.status === 401) {
+          await supabase.auth.signOut();
+          setSession(null);
+          setIsPaid(false);
+          setAccessInfo(null);
+          navigatePublic('login');
+          return;
+        }
+        if (res.ok) {
+          const info = await res.json();
+          setAccessInfo({
+            planType: info.planType ?? 'free',
+            expiresAt: info.expiresAt ?? null,
+            trialExpiresAt: info.trialExpiresAt ?? null,
+            isPaid: Boolean(info.isPaid),
+          });
+          setIsPaid(Boolean(info.hasAccess));
+          return;
+        }
+      }
+
       const { data, error } = await supabase
         .from('profiles')
         .select('is_paid, expires_at, trial_expires_at, plan_type')
         .eq('id', user.id)
         .maybeSingle();
 
-      if (error) {
-        console.error('Erro ao validar acesso do aluno:', error.message);
+      if (error || !data) {
         setIsPaid(false);
         setAccessInfo(null);
         return;
       }
 
-      if (data) {
-        const now = Date.now();
+      const now = Date.now();
+      const hasPaidAccess =
+        data.is_paid === true &&
+        !!data.expires_at &&
+        now < new Date(data.expires_at).getTime();
+      const hasTrialAccess =
+        !!data.trial_expires_at &&
+        now < new Date(data.trial_expires_at).getTime();
 
-        // Acesso pago: is_paid deve ser explicitamente TRUE e expires_at deve existir e estar no futuro
-        const hasPaidAccess =
-          data.is_paid === true &&
-          !!data.expires_at &&
-          now < new Date(data.expires_at).getTime();
-
-        // Acesso trial: trial_expires_at deve existir e estar no futuro
-        const hasTrialAccess =
-          !!data.trial_expires_at &&
-          now < new Date(data.trial_expires_at).getTime();
-
-        const hasAccess = hasPaidAccess || hasTrialAccess;
-
-        console.log('[Auth] Perfil carregado:', {
-          is_paid: data.is_paid,
-          expires_at: data.expires_at,
-          trial_expires_at: data.trial_expires_at,
-          hasPaidAccess,
-          hasTrialAccess,
-          hasAccess,
-        });
-
-        setAccessInfo({
-          planType: data.plan_type ?? 'free',
-          expiresAt: data.expires_at ?? null,
-          trialExpiresAt: data.trial_expires_at ?? null,
-          isPaid: hasPaidAccess,
-        });
-        setIsPaid(hasAccess);
-        return;
-      }
-
-      // Perfil ainda não criado (pode ocorrer logo após o cadastro)
-      console.warn('[Auth] Perfil não encontrado para user.id:', user.id);
-      setAccessInfo(null);
-      setIsPaid(false);
+      setAccessInfo({
+        planType: data.plan_type ?? 'free',
+        expiresAt: data.expires_at ?? null,
+        trialExpiresAt: data.trial_expires_at ?? null,
+        isPaid: hasPaidAccess,
+      });
+      setIsPaid(hasPaidAccess || hasTrialAccess);
     } catch (err: any) {
       console.error('[Auth] Exceção em checkPaymentStatus:', err?.message || err);
       setAccessInfo(null);
@@ -138,22 +166,40 @@ const App: React.FC = () => {
   useEffect(() => {
     let isMounted = true;
 
-    supabase.auth.getSession().then(async ({ data: { session } }) => {
+    const verifyInitialSession = async () => {
+      const { data: { session } } = await supabase.auth.getSession();
       if (!isMounted) return;
-      setSession(session);
+
       if (session?.user) {
-        await checkPaymentStatus(session.user);
+        const { data: { user: verifiedUser }, error: userError } = await supabase.auth.getUser();
+        if (!isMounted) return;
+        if (userError || !verifiedUser) {
+          await supabase.auth.signOut();
+          setSession(null);
+          setIsPaid(false);
+          setAccessInfo(null);
+          navigatePublic('login');
+        } else {
+          setSession(session);
+          await checkPaymentStatus(verifiedUser, session);
+        }
       } else {
+        setSession(null);
         setIsPaid(false);
         setAccessInfo(null);
       }
       if (isMounted) setAuthLoading(false);
-    });
+    };
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event: string, session: any) => {
-      setSession(session);
-      if (session?.user) {
-        checkPaymentStatus(session.user);
+    verifyInitialSession();
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event: string, nextSession: any) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        navigatePublic('reset-password');
+      }
+      setSession(nextSession);
+      if (nextSession?.user) {
+        checkPaymentStatus(nextSession.user, nextSession);
       } else {
         setIsPaid(false);
         setAccessInfo(null);
@@ -170,23 +216,29 @@ const App: React.FC = () => {
     if (activePackageId) {
       setSimuladoStartTime(Date.now());
       setSimuladoResult(null);
-      setCurrentSimuladoAnswers([]); 
+      setCurrentSimuladoAnswers([]);
     }
   }, [activePackageId]);
 
   useEffect(() => {
-    if (!session?.user?.id) return;
+    if (!session?.user?.id || !isPaid) return;
     const fetchScenarios = async () => {
-      const { data } = await supabase
-        .from('training_scenarios')
-        .select('*')
-        .eq('user_id', session.user.id)
-        .order('updated_at', { ascending: false })
-        .limit(3);
-      if (data) setSavedScenarios(data);
+      const token = session?.access_token;
+      if (!token || token === 'mock-token') return;
+      try {
+        const res = await fetch('/api/scenarios?limit=3', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (res.ok) {
+          const payload = await res.json();
+          if (Array.isArray(payload.scenarios)) setSavedScenarios(payload.scenarios);
+        }
+      } catch {
+        // ignore transient error
+      }
     };
     fetchScenarios();
-  }, [session, currentPage, showCustomConfig]);
+  }, [session, isPaid, currentPage, showCustomConfig]);
 
   const displayedQuestions = useMemo(() => {
     if (activePackageId === 'simulado_teste_info') {
@@ -429,41 +481,92 @@ const App: React.FC = () => {
     </div>
   );
 
-  if (!session) {
-    if (publicView === 'login') {
-      return (
-        <Auth
-          onLoginSuccess={() => {}}
-          onGoToLanding={() => navigatePublic('landing')}
+  if (publicView === 'privacy' || publicView === 'terms') {
+    return (
+      <>
+        <LegalPages
+          page={publicView}
+          onBack={() => navigatePublic('landing')}
+          onNavigate={(p) => navigatePublic(p)}
         />
+        <CookieBanner onOpenPrivacy={() => navigatePublic('privacy')} />
+      </>
+    );
+  }
+
+  if (publicView === 'reset-password') {
+    return (
+      <>
+        <ResetPassword
+          onComplete={() => {
+            navigatePublic(session ? 'landing' : 'login');
+          }}
+        />
+        <CookieBanner onOpenPrivacy={() => navigatePublic('privacy')} />
+      </>
+    );
+  }
+
+  if (!session) {
+    if (publicView === 'forgot-password') {
+      return (
+        <>
+          <ForgotPassword onBackToLogin={() => navigatePublic('login')} />
+          <CookieBanner onOpenPrivacy={() => navigatePublic('privacy')} />
+        </>
       );
     }
+
+    if (publicView === 'login') {
+      return (
+        <>
+          <Auth
+            onLoginSuccess={() => {}}
+            onGoToLanding={() => navigatePublic('landing')}
+            onForgotPassword={() => navigatePublic('forgot-password')}
+          />
+          <CookieBanner onOpenPrivacy={() => navigatePublic('privacy')} />
+        </>
+      );
+    }
+
     return (
-      <LandingPage
-        onGoToLogin={() => navigatePublic('login')}
-        onAccessGranted={() => {
-          supabase.auth.getSession().then(({ data: { session: s } }) => {
-            setSession(s);
-            if (s?.user) checkPaymentStatus(s.user);
-          });
-        }}
-      />
+      <>
+        <LandingPage
+          onGoToLogin={() => navigatePublic('login')}
+          onOpenLegal={(page) => navigatePublic(page)}
+          onAccessGranted={() => {
+            supabase.auth.getSession().then(({ data: { session: s } }) => {
+              setSession(s);
+              if (s?.user) checkPaymentStatus(s.user, s);
+            });
+          }}
+        />
+        <CookieBanner onOpenPrivacy={() => navigatePublic('privacy')} />
+      </>
     );
   }
 
   if (!isPaid) {
     return (
-      <PaymentGate
-        user={session.user}
-        onAccessGranted={() => checkPaymentStatus(session.user)}
-      />
+      <>
+        <PaymentGate
+          user={session.user}
+          onAccessGranted={() => checkPaymentStatus(session.user, session)}
+          onOpenLegal={(page) => navigatePublic(page)}
+        />
+        <CookieBanner onOpenPrivacy={() => navigatePublic('privacy')} />
+      </>
     );
   }
 
   return (
-    <Layout currentPage={currentPage} setCurrentPage={resetMission} connectionStatus={connectionStatus}>
-      {renderStudent()}
-    </Layout>
+    <>
+      <Layout currentPage={currentPage} setCurrentPage={resetMission} connectionStatus={connectionStatus}>
+        {renderStudent()}
+      </Layout>
+      <CookieBanner onOpenPrivacy={() => navigatePublic('privacy')} />
+    </>
   );
 };
 

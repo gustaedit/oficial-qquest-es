@@ -6,6 +6,7 @@ import {
   Save, Play, EyeOff, Bookmark, Loader2, ChevronDown
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
+import { createScenarioSchema } from '../../lib/validation';
 
 interface Scenario {
   id: string;
@@ -64,6 +65,7 @@ export const CustomTraining: React.FC<CustomTrainingProps> = ({
   const [loadingScenarios, setLoadingScenarios] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
 
   // Mapeia sintonizadamente o lote global de questões para evitar erro ts(2322) de tipo 'unknown'
   const activeQuestions = useMemo<Question[]>(() => {
@@ -115,14 +117,17 @@ export const CustomTraining: React.FC<CustomTrainingProps> = ({
     if (!userId) return;
     setLoadingScenarios(true);
     try {
-      const { data, error } = await supabase
-        .from('training_scenarios')
-        .select('*')
-        .eq('user_id', userId)
-        .order('updated_at', { ascending: false });
-
-      if (error) throw error;
-      setSavedScenarios(data || []);
+      const { data: { session } } = await supabase.auth.getSession();
+      const token = session?.access_token;
+      if (token && token !== 'mock-token') {
+        const res = await fetch('/api/scenarios', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (res.ok) {
+          const payload = await res.json();
+          setSavedScenarios(payload.scenarios || []);
+        }
+      }
     } catch (error) {
       console.error('Erro ao carregar cenários:', error);
     } finally {
@@ -145,26 +150,44 @@ export const CustomTraining: React.FC<CustomTrainingProps> = ({
 
   const handleSaveScenario = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!userId || !scenarioTitle.trim()) return;
+    setSaveError('');
+    if (!userId) return;
+
+    const parsed = createScenarioSchema.safeParse({
+      title: scenarioTitle.trim(),
+      filters,
+      answered_question_ids: answeredQuestionIds,
+      last_question_index: 0,
+    });
+    if (!parsed.success) {
+      setSaveError(parsed.error.issues[0]?.message || 'Nome de treino inválido (mínimo 2 caracteres).');
+      return;
+    }
 
     setActionLoading(true);
     try {
-      const { error } = await supabase.from('training_scenarios').insert([
-        {
-          user_id: userId,
-          title: scenarioTitle.trim(),
-          filters,
-          answered_question_ids: answeredQuestionIds,
-          last_question_index: 0,
-        },
-      ]);
-
-      if (error) throw error;
+      const { data: { session } } = await supabase.auth.getSession();
+      const token = session?.access_token;
+      if (token && token !== 'mock-token') {
+        const res = await fetch('/api/scenarios', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify(parsed.data),
+        });
+        if (!res.ok) {
+          const payload = await res.json().catch(() => ({}));
+          throw new Error(payload.error || 'Falha ao salvar cenário');
+        }
+      }
 
       setScenarioTitle('');
       setIsSaving(false);
       await loadScenarios();
-    } catch (error) {
+    } catch (error: any) {
+      setSaveError(error?.message || 'Erro ao salvar cenário.');
       console.error('Erro ao salvar cenário:', error);
     } finally {
       setActionLoading(false);
@@ -176,8 +199,15 @@ export const CustomTraining: React.FC<CustomTrainingProps> = ({
     if (!confirm('Deseja destruir este registro de missão permanentemente?')) return;
 
     try {
-      const { error } = await supabase.from('training_scenarios').delete().eq('id', id);
-      if (error) throw error;
+      const { data: { session } } = await supabase.auth.getSession();
+      const token = session?.access_token;
+      if (token && token !== 'mock-token') {
+        const res = await fetch(`/api/scenarios/${encodeURIComponent(id)}`, {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!res.ok) throw new Error('Falha ao excluir cenário');
+      }
       setSavedScenarios(prev => prev.filter(s => s.id !== id));
     } catch (error) {
       console.error('Erro ao deletar:', error);
@@ -249,10 +279,14 @@ export const CustomTraining: React.FC<CustomTrainingProps> = ({
                   <button onClick={() => setIsSaving(true)} disabled={!userId} className="w-full py-4 bg-white/5 border border-gray-300 dark:border-white/10 hover:border-cyan-500/50 text-gray-700 dark:text-white/60 hover:text-cyan-400 font-black text-[10px] uppercase tracking-widest rounded-2xl transition-all flex items-center justify-center gap-2 disabled:opacity-20"><Save className="w-4 h-4" /> Salvar Escopo</button>
                 ) : (
                   <form onSubmit={handleSaveScenario} className="space-y-2 animate-in fade-in zoom-in-95 duration-200">
-                    <input type="text" required placeholder="NOME DO TREINO (EX: PENAL TÁTICO)" value={scenarioTitle} onChange={e => setScenarioTitle(e.target.value)} className="w-full px-4 py-3 bg-white dark:bg-black/40 border border-gray-300 dark:border-white/10 rounded-xl text-[10px] font-black uppercase tracking-wider outline-none focus:border-cyan-500" />
+                    <label htmlFor="scenario-title-input" className="sr-only">Nome do treino</label>
+                    <input id="scenario-title-input" type="text" required placeholder="NOME DO TREINO (EX: PENAL TÁTICO)" value={scenarioTitle} onChange={e => { setScenarioTitle(e.target.value); setSaveError(''); }} className="w-full px-4 py-3 bg-white dark:bg-black/40 border border-gray-300 dark:border-white/10 rounded-xl text-[10px] font-black uppercase tracking-wider outline-none focus:border-cyan-500" />
+                    {saveError && (
+                      <p role="alert" className="text-[10px] font-bold text-red-500 px-1">{saveError}</p>
+                    )}
                     <div className="grid grid-cols-2 gap-2">
                       <button type="submit" disabled={actionLoading} className="py-2.5 bg-cyan-500 text-black font-black text-[9px] uppercase tracking-wider rounded-xl hover:brightness-105 transition-all flex items-center justify-center gap-1">{actionLoading ? <Loader2 className="w-3 h-3 animate-spin" /> : 'Confirmar'}</button>
-                      <button type="button" onClick={() => { setIsSaving(false); setScenarioTitle(''); }} className="py-2.5 bg-gray-200 dark:bg-white/5 text-gray-600 dark:text-white/40 font-black text-[9px] uppercase tracking-wider rounded-xl">Mudar</button>
+                      <button type="button" onClick={() => { setIsSaving(false); setScenarioTitle(''); setSaveError(''); }} className="py-2.5 bg-gray-200 dark:bg-white/5 text-gray-600 dark:text-white/40 font-black text-[9px] uppercase tracking-wider rounded-xl">Mudar</button>
                     </div>
                   </form>
                 )}
@@ -276,7 +310,7 @@ export const CustomTraining: React.FC<CustomTrainingProps> = ({
                     <h4 className="text-base font-black uppercase italic text-gray-900 dark:text-white truncate">{s.title}</h4>
                     <p className="text-[8px] font-bold text-gray-400 dark:text-white/20 uppercase truncate">{s.filters.disciplines?.join(' · ') || 'Filtros Amplos'}</p>
                   </div>
-                  <button onClick={(e) => handleDeleteScenario(s.id, e)} className="p-3 bg-red-500/10 hover:bg-red-500 hover:text-black text-red-500 rounded-xl transition-all"><Trash2 className="w-4 h-4" /></button>
+                  <button type="button" aria-label={`Excluir treino ${s.title}`} onClick={(e) => handleDeleteScenario(s.id, e)} className="p-3 bg-red-500/10 hover:bg-red-500 hover:text-black text-red-500 rounded-xl transition-all"><Trash2 className="w-4 h-4" /></button>
                 </div>
               ))}
             </div>
@@ -291,20 +325,21 @@ interface MultiSelectSectionProps { icon: React.ReactElement; label: string; opt
 const MultiSelectSection: React.FC<MultiSelectSectionProps> = ({ icon, label, options, selected, onToggle, disabled }) => {
   const [search, setSearch] = useState('');
   const filtered = options.filter(o => o.toLowerCase().includes(search.toLowerCase()));
+  const searchInputId = `search-${label.toLowerCase().replace(/[^a-z0-9]/g, '-')}`;
 
   return (
     <div className={`space-y-4 ${disabled ? 'opacity-20 pointer-events-none grayscale' : ''}`}>
-      <label className="text-[10px] font-black uppercase text-gray-500 flex items-center gap-2 ml-2">
+      <label htmlFor={searchInputId} className="text-[10px] font-black uppercase text-gray-500 flex items-center gap-2 ml-2">
         {React.cloneElement(icon, { className: 'w-3.5 h-3.5' } as React.ComponentProps<any>)} {label}
       </label>
       <div className="bg-white/[0.02] border border-gray-300 dark:border-white/5 rounded-[2rem] overflow-hidden shadow-inner bg-white dark:bg-black/20">
         <div className="p-4 border-b border-gray-200 dark:border-white/5 flex items-center gap-3 bg-gray-100 dark:bg-white/5">
           <Search className="w-4 h-4 text-gray-400 dark:text-white/20" />
-          <input type="text" placeholder="BUSCAR MATÉRIA..." value={search} onChange={e => setSearch(e.target.value)} className="bg-transparent outline-none text-[10px] font-bold text-gray-800 dark:text-white w-full uppercase placeholder:text-gray-400 dark:placeholder:text-white/10" />
+          <input id={searchInputId} type="text" placeholder="BUSCAR MATÉRIA..." value={search} onChange={e => setSearch(e.target.value)} className="bg-transparent outline-none text-[10px] font-bold text-gray-800 dark:text-white w-full uppercase placeholder:text-gray-400 dark:placeholder:text-white/10" />
         </div>
         <div className="h-48 overflow-y-auto p-2 scrollbar-thin">
           {filtered.map(opt => (
-            <button key={opt} onClick={() => onToggle(opt)} className={`w-full flex items-center justify-between p-3 rounded-xl mb-1 text-left transition-all ${selected.includes(opt) ? 'bg-primary text-black font-black' : 'text-gray-700 dark:text-white/40 hover:bg-gray-100 dark:hover:bg-white/5'}`}>
+            <button type="button" key={opt} onClick={() => onToggle(opt)} className={`w-full flex items-center justify-between p-3 rounded-xl mb-1 text-left transition-all ${selected.includes(opt) ? 'bg-primary text-black font-black' : 'text-gray-700 dark:text-white/40 hover:bg-gray-100 dark:hover:bg-white/5'}`}>
               <span className="text-[10px] uppercase font-bold tracking-wider">{opt}</span>
               <div className={`w-4 h-4 rounded border flex items-center justify-center ${selected.includes(opt) ? 'border-black' : 'border-gray-400'}`}>{selected.includes(opt) && <Check className="w-2.5 h-2.5 stroke-[4]" />}</div>
             </button>
@@ -318,19 +353,20 @@ const MultiSelectSection: React.FC<MultiSelectSectionProps> = ({ icon, label, op
 interface SelectSectionProps { icon: React.ReactElement; label: string; value: string; options: string[]; onChange: (val: string) => void; }
 const SelectSection: React.FC<SelectSectionProps> = ({ icon, label, value, options, onChange }) => {
   const [isOpen, setIsOpen] = useState(false);
+  const triggerId = `select-${label.toLowerCase().replace(/[^a-z0-9]/g, '-')}`;
   return (
     <div className="space-y-3 relative">
-      <label className="text-[10px] font-black uppercase text-gray-500 flex items-center gap-2 ml-2">
+      <label htmlFor={triggerId} className="text-[10px] font-black uppercase text-gray-500 flex items-center gap-2 ml-2">
         {React.cloneElement(icon, { className: 'w-3.5 h-3.5' } as React.ComponentProps<any>)} {label}
       </label>
-      <button onClick={() => setIsOpen(!isOpen)} className="w-full flex items-center justify-between p-4 bg-white dark:bg-white/[0.02] border border-gray-300 dark:border-white/10 rounded-2xl text-[10px] font-black uppercase tracking-wider text-gray-800 dark:text-white/60 hover:border-primary/50 transition-all"><span>{value || 'Todas'}</span><ChevronDown className={`w-4 h-4 transition-transform ${isOpen ? 'rotate-180' : ''}`} /></button>
+      <button id={triggerId} type="button" aria-expanded={isOpen} onClick={() => setIsOpen(!isOpen)} className="w-full flex items-center justify-between p-4 bg-white dark:bg-white/[0.02] border border-gray-300 dark:border-white/10 rounded-2xl text-[10px] font-black uppercase tracking-wider text-gray-800 dark:text-white/60 hover:border-primary/50 transition-all"><span>{value || 'Todas'}</span><ChevronDown className={`w-4 h-4 transition-transform ${isOpen ? 'rotate-180' : ''}`} /></button>
       {isOpen && (
         <>
           <div className="fixed inset-0 z-10" onClick={() => setIsOpen(false)} />
           <div className="absolute z-20 top-full left-0 right-0 mt-2 bg-white dark:bg-black/90 border border-gray-300 dark:border-white/10 rounded-2xl max-h-40 overflow-y-auto p-1 shadow-2xl animate-in fade-in slide-in-from-top-2 duration-200">
-            <button onClick={() => { onChange(''); setIsOpen(false); }} className={`w-full text-left p-3 rounded-xl text-[9px] font-black uppercase tracking-wider ${value === '' ? 'bg-primary text-black' : 'text-gray-500 dark:text-white/40 hover:bg-gray-100 dark:hover:bg-white/5'}`}>Todas</button>
+            <button type="button" onClick={() => { onChange(''); setIsOpen(false); }} className={`w-full text-left p-3 rounded-xl text-[9px] font-black uppercase tracking-wider ${value === '' ? 'bg-primary text-black' : 'text-gray-500 dark:text-white/40 hover:bg-gray-100 dark:hover:bg-white/5'}`}>Todas</button>
             {options.map(opt => (
-              <button key={opt} onClick={() => { onChange(opt); setIsOpen(false); }} className={`w-full text-left p-3 rounded-xl text-[9px] font-black uppercase tracking-wider ${value === opt ? 'bg-primary text-black' : 'text-gray-700 dark:text-white/40 hover:bg-gray-100 dark:hover:bg-white/5'}`}>{opt}</button>
+              <button type="button" key={opt} onClick={() => { onChange(opt); setIsOpen(false); }} className={`w-full text-left p-3 rounded-xl text-[9px] font-black uppercase tracking-wider ${value === opt ? 'bg-primary text-black' : 'text-gray-700 dark:text-white/40 hover:bg-gray-100 dark:hover:bg-white/5'}`}>{opt}</button>
             ))}
           </div>
         </>

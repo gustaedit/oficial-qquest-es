@@ -28,7 +28,7 @@ export const Layout: React.FC<LayoutProps> = ({
       document.documentElement.classList.remove('dark');
     }
 
-    // Obtém o usuário atual para exibir no avatar
+    // Obtém o usuário atual validado no servidor Auth para exibir no avatar
     const getUser = async () => {
       const { data: { user } } = await supabase.auth.getUser();
       if (user) setUserEmail(user.email ?? 'BA');
@@ -46,27 +46,38 @@ export const Layout: React.FC<LayoutProps> = ({
 
       {/* ── SIDEBAR DESKTOP ── */}
       <aside className="hidden md:flex w-24 bg-[#F1F5F9] dark:bg-black border-r border-gray-300 dark:border-white/10 flex-col items-center py-8 z-30 shadow-sm dark:shadow-[4px_0px_20px_rgba(0,0,0,0.5)]">
-        <div className="mb-12 group cursor-pointer" onClick={() => setCurrentPage('performance')}>
+        <button
+          type="button"
+          aria-label="Ir para Desempenho"
+          className="mb-12 group cursor-pointer"
+          onClick={() => setCurrentPage('performance')}
+        >
           <div className="w-14 h-14 bg-primary flex items-center justify-center rounded-3xl transition-all hover:rounded-2xl active:scale-90 shadow-lg shadow-primary/20">
             <Shield className="text-black w-7 h-7 stroke-[2.5px]" />
           </div>
-        </div>
+        </button>
 
-        <nav className="flex-1 flex flex-col gap-8">
+        <nav aria-label="Navegação principal" className="flex-1 flex flex-col gap-8">
           <SidebarIcon active={currentPage === 'free-study'} onClick={() => setCurrentPage('free-study')} icon={<Target />} label="Missão" />
           <SidebarIcon active={currentPage === 'my-packages'} onClick={() => setCurrentPage('my-packages')} icon={<Package />} label="Simulados" />
           <SidebarIcon active={currentPage === 'performance'} onClick={() => setCurrentPage('performance')} icon={<BarChart3 />} label="Status" />
         </nav>
 
         <div className="mt-auto flex flex-col items-center gap-6">
-          <button onClick={handleLogout} title="Sair" className="p-4 text-gray-400 hover:text-red-500 transition-colors">
+          <button
+            type="button"
+            onClick={handleLogout}
+            aria-label="Sair da conta"
+            title="Sair"
+            className="p-4 text-gray-500 dark:text-gray-400 hover:text-red-500 transition-colors cursor-pointer"
+          >
             <LogOut className="w-6 h-6" />
           </button>
         </div>
       </aside>
 
       {/* ── BOTTOM NAV MOBILE ── */}
-      <nav className="md:hidden fixed bottom-4 left-4 right-4 h-16 bg-white/95 dark:bg-black/90 backdrop-blur-xl border border-gray-300 dark:border-white/10 z-50 flex items-center justify-around px-2 rounded-3xl shadow-2xl">
+      <nav aria-label="Navegação móvel" className="md:hidden fixed bottom-4 left-4 right-4 h-16 bg-white/95 dark:bg-black/90 backdrop-blur-xl border border-gray-300 dark:border-white/10 z-50 flex items-center justify-around px-2 rounded-3xl shadow-2xl">
         <MobileIcon active={currentPage === 'free-study'} onClick={() => setCurrentPage('free-study')} icon={<Target />} label="Missão" />
         <MobileIcon active={currentPage === 'my-packages'} onClick={() => setCurrentPage('my-packages')} icon={<Package />} label="Simulados" />
         <MobileIcon active={currentPage === 'performance'} onClick={() => setCurrentPage('performance')} icon={<BarChart3 />} label="Status" />
@@ -92,9 +103,11 @@ export const Layout: React.FC<LayoutProps> = ({
             </div>
 
             {/* Avatar Clicável corrigido */}
-            <button 
+            <button
+              type="button"
+              aria-label="Abrir perfil operacional"
               onClick={() => setCurrentPage('profile')}
-              className={`w-10 h-10 rounded-2xl border-2 transition-all flex items-center justify-center shadow-sm ${
+              className={`w-10 h-10 rounded-2xl border-2 transition-all flex items-center justify-center shadow-sm cursor-pointer ${
                 currentPage === 'profile' ? 'border-primary bg-primary/10 scale-105' : 'border-primary/30 bg-gray-300 dark:bg-white/5 hover:border-primary/60'
               }`}
             >

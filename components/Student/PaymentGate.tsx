@@ -8,9 +8,10 @@ import { CheckoutModal } from '../Checkout/CheckoutModal';
 interface PaymentGateProps {
   user: { id: string; email?: string | null };
   onAccessGranted: () => void;
+  onOpenLegal?: (page: 'privacy' | 'terms') => void;
 }
 
-export const PaymentGate: React.FC<PaymentGateProps> = ({ user, onAccessGranted }) => {
+export const PaymentGate: React.FC<PaymentGateProps> = ({ user, onAccessGranted, onOpenLegal }) => {
   const [showCheckout, setShowCheckout] = useState(false);
   const handleLogout = () => supabase.auth.signOut();
 
@@ -71,6 +72,7 @@ export const PaymentGate: React.FC<PaymentGateProps> = ({ user, onAccessGranted 
             initialUser={{ id: user.id, email: user.email }}
             onClose={() => setShowCheckout(false)}
             onAccessGranted={onAccessGranted}
+            onOpenLegal={onOpenLegal}
           />
         )}
       </AnimatePresence>

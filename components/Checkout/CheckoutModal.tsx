@@ -3,6 +3,7 @@ import { motion } from 'motion/react';
 import { Shield, ArrowRight, X, Lock, CreditCard, Zap, Copy, Check, Loader2, QrCode } from 'lucide-react';
 import { Payment, initMercadoPago } from '@mercadopago/sdk-react';
 import { supabase } from '../../lib/supabase';
+import { registerStudentSchema } from '../../lib/validation';
 import type { SelectedPlan } from '../Landing/Pricing';
 
 interface CheckoutModalProps {
@@ -10,6 +11,7 @@ interface CheckoutModalProps {
   initialUser?: { id: string; email: string; name?: string } | null;
   onClose: () => void;
   onAccessGranted: () => void;
+  onOpenLegal?: (page: 'privacy' | 'terms') => void;
 }
 
 interface PixData {
@@ -21,11 +23,21 @@ interface PixData {
 
 let mpBrickInitialized = false;
 
+async function parseJsonResponse(res: Response): Promise<{ isJson: boolean; data: any }> {
+  const text = await res.text();
+  try {
+    return { isJson: true, data: text ? JSON.parse(text) : {} };
+  } catch {
+    return { isJson: false, data: null };
+  }
+}
+
 export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   plan,
   initialUser = null,
   onClose,
   onAccessGranted,
+  onOpenLegal,
 }) => {
   const [step, setStep] = useState<'identify' | 'payment' | 'pix'>(initialUser ? 'payment' : 'identify');
   const [preferenceId, setPreferenceId] = useState<string | null>(null);
@@ -62,9 +74,12 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         email: userEmail,
       }),
     });
-    const data = await response.json();
-    if (!response.ok || !data.id) {
-      throw new Error(data.error || 'Não foi possível iniciar o checkout.');
+    const { isJson, data } = await parseJsonResponse(response);
+    if (!isJson) {
+      throw new Error('Checkout de pagamento indisponível neste ambiente estático. Configure o backend ou utilize o acesso cortesia (?trial=true).');
+    }
+    if (!response.ok || !data?.id) {
+      throw new Error(data?.error || 'Não foi possível iniciar o checkout.');
     }
     setPreferenceId(data.id);
     setStep('payment');
@@ -94,7 +109,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     const interval = window.setInterval(async () => {
       try {
         const res = await fetch(`/api/payment_status?paymentId=${encodeURIComponent(pixData.paymentId)}`);
-        const data = await res.json();
+        const { isJson, data } = await parseJsonResponse(res);
+        if (!isJson || !data) return;
         if (data.isPaid || data.status === 'approved') {
           window.clearInterval(interval);
           if (!initialUser && email && password) {
@@ -117,8 +133,15 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     e.preventDefault();
     setErrorMsg(null);
 
-    if (!email || !name || !password) {
-      setErrorMsg('Por favor, preencha todos os campos do operador.');
+    const parsed = registerStudentSchema.safeParse({
+      name,
+      email,
+      password,
+      isTrial: currentIsTrial,
+    });
+
+    if (!parsed.success) {
+      setErrorMsg(parsed.error.issues[0]?.message || 'Verifique os dados informados.');
       return;
     }
 
@@ -128,17 +151,28 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       const registerResponse = await fetch('/api/register_student', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name,
-          email,
-          password,
-          isTrial: currentIsTrial,
-        }),
+        body: JSON.stringify(parsed.data),
       });
 
-      const registerData = await registerResponse.json();
+      const { isJson, data: registerData } = await parseJsonResponse(registerResponse);
+
+      if (!isJson) {
+        if (currentIsTrial) {
+          await supabase.auth.signInWithPassword({ email: parsed.data.email, password: parsed.data.password });
+          if (window.location.search.includes('trial=')) {
+            window.history.replaceState({}, document.title, window.location.pathname);
+          }
+          onAccessGranted();
+          onClose();
+          return;
+        }
+        setErrorMsg('Servidor de pagamento indisponível neste ambiente. Utilize o acesso cortesia (?trial=true) ou configure o backend.');
+        setLoading(false);
+        return;
+      }
+
       if (!registerResponse.ok) {
-        setErrorMsg(registerData.error || 'Erro ao registrar os dados.');
+        setErrorMsg(registerData?.error || 'Erro ao registrar os dados.');
         setLoading(false);
         return;
       }
@@ -147,7 +181,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
       // Fluxo Trial 3 Dias: autentica automaticamente e entra direto na plataforma
       if (currentIsTrial) {
-        await supabase.auth.signInWithPassword({ email: email.trim().toLowerCase(), password });
+        await supabase.auth.signInWithPassword({ email: parsed.data.email, password: parsed.data.password });
         if (window.location.search.includes('trial=')) {
           window.history.replaceState({}, document.title, window.location.pathname);
         }
@@ -156,7 +190,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         return;
       }
 
-      await createPreference(registerData.userId, email);
+      await createPreference(registerData.userId, parsed.data.email);
     } catch (error: any) {
       console.error('Erro ao iniciar checkout:', error);
       setErrorMsg(error?.message || 'Erro ao iniciar ambiente de cadastro. Tente novamente.');
@@ -178,7 +212,11 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         }),
       });
 
-      const data = await response.json();
+      const { isJson, data } = await parseJsonResponse(response);
+      if (!isJson || !data) {
+        setErrorMsg('Servidor de pagamento indisponível neste ambiente.');
+        return;
+      }
 
       if (data.status === 'approved') {
         if (!initialUser && email && password) {
@@ -227,6 +265,9 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-neutral-950/90 backdrop-blur-xl"
     >
       <motion.div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Checkout de Acesso"
         initial={{ scale: 0.9, y: 20 }}
         animate={{ scale: 1, y: 0 }}
         exit={{ scale: 0.9, y: 20 }}
@@ -235,7 +276,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         <button
           type="button"
           onClick={onClose}
-          className="absolute top-6 right-6 text-neutral-500 hover:text-white transition-colors z-10 cursor-pointer"
+          aria-label="Fechar janela de checkout"
+          className="absolute top-6 right-6 text-neutral-400 hover:text-white transition-colors z-10 cursor-pointer rounded-full p-1"
         >
           <X className="w-6 h-6" />
         </button>
@@ -294,37 +336,43 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                   : 'Crie suas credenciais de acesso para a plataforma de simulados:'}
               </p>
               <div>
-                <label className="block text-xs font-bold uppercase text-neutral-400 mb-1">Nome Completo</label>
+                <label htmlFor="checkout-name" className="block text-xs font-bold uppercase text-neutral-300 mb-1">Nome Completo</label>
                 <input
+                  id="checkout-name"
                   type="text"
+                  autoComplete="name"
                   required
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="Ex: Aluno Soldado Silva"
-                  className="w-full !bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-sm focus:border-primary focus:outline-none text-white transition-colors"
+                  className="w-full !bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-sm focus-visible:ring-2 focus-visible:ring-primary text-white transition-colors"
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold uppercase text-neutral-400 mb-1">E-mail de Acesso</label>
+                <label htmlFor="checkout-email" className="block text-xs font-bold uppercase text-neutral-300 mb-1">E-mail de Acesso</label>
                 <input
+                  id="checkout-email"
                   type="email"
+                  autoComplete="email"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="seu@email.com"
-                  className="w-full !bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-sm focus:border-primary focus:outline-none text-white transition-colors"
+                  className="w-full !bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-sm focus-visible:ring-2 focus-visible:ring-primary text-white transition-colors"
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold uppercase text-neutral-400 mb-1">Senha do Painel do Aluno</label>
+                <label htmlFor="checkout-password" className="block text-xs font-bold uppercase text-neutral-300 mb-1">Senha do Painel do Aluno</label>
                 <input
+                  id="checkout-password"
                   type="password"
+                  autoComplete="new-password"
                   required
                   minLength={6}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Mínimo 6 caracteres"
-                  className="w-full !bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-sm focus:border-primary focus:outline-none text-white transition-colors"
+                  className="w-full !bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-sm focus-visible:ring-2 focus-visible:ring-primary text-white transition-colors"
                 />
               </div>
               <button
@@ -343,6 +391,37 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 )}
                 {!loading && <ArrowRight className="w-4 h-4" />}
               </button>
+              <p className="text-[11px] text-neutral-400 text-center leading-relaxed pt-1">
+                Ao continuar, você concorda com nossos{' '}
+                <a
+                  href="/termos"
+                  onClick={(e) => {
+                    if (onOpenLegal) {
+                      e.preventDefault();
+                      onClose();
+                      onOpenLegal('terms');
+                    }
+                  }}
+                  className="text-primary underline hover:text-primary/80"
+                >
+                  Termos de Uso
+                </a>{' '}
+                e{' '}
+                <a
+                  href="/privacidade"
+                  onClick={(e) => {
+                    if (onOpenLegal) {
+                      e.preventDefault();
+                      onClose();
+                      onOpenLegal('privacy');
+                    }
+                  }}
+                  className="text-primary underline hover:text-primary/80"
+                >
+                  Política de Privacidade (LGPD)
+                </a>
+                .
+              </p>
             </form>
           )}
 
@@ -357,14 +436,20 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
           {step === 'payment' && !loading && preferenceId && (
             <div className="animate-in">
-              <Payment
-                initialization={{ preferenceId, amount: plan.price }}
-                customization={{
-                  visual: { style: { theme: 'dark' } },
-                  paymentMethods: { creditCard: 'all', bankTransfer: 'all', maxInstallments: 12 },
-                }}
-                onSubmit={handlePaymentSubmit}
-              />
+              {import.meta.env.VITE_MERCADO_PAGO_PUBLIC_KEY ? (
+                <Payment
+                  initialization={{ preferenceId, amount: plan.price }}
+                  customization={{
+                    visual: { style: { theme: 'dark' } },
+                    paymentMethods: { creditCard: 'all', bankTransfer: 'all', maxInstallments: 12 },
+                  }}
+                  onSubmit={handlePaymentSubmit}
+                />
+              ) : (
+                <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs font-bold text-center">
+                  Chave pública do Mercado Pago (VITE_MERCADO_PAGO_PUBLIC_KEY) não configurada no ambiente.
+                </div>
+              )}
             </div>
           )}
 

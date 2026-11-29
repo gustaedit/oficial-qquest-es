@@ -12,11 +12,16 @@ import { CheckoutModal } from '../Checkout/CheckoutModal';
 interface LandingPageProps {
   onGoToLogin: () => void;
   onAccessGranted: () => void;
+  onOpenLegal: (page: 'privacy' | 'terms') => void;
 }
 
 let mpInitialized = false;
 
-export const LandingPage: React.FC<LandingPageProps> = ({ onGoToLogin, onAccessGranted }) => {
+export const LandingPage: React.FC<LandingPageProps> = ({
+  onGoToLogin,
+  onAccessGranted,
+  onOpenLegal,
+}) => {
   const [selectedPlan, setSelectedPlan] = useState<SelectedPlan | null>(null);
 
   useEffect(() => {
@@ -34,7 +39,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onGoToLogin, onAccessG
       <Features />
       <Pricing onSelectPlan={setSelectedPlan} />
       <FAQ />
-      <Footer />
+      <Footer onOpenLegal={onOpenLegal} />
 
       <AnimatePresence>
         {selectedPlan && (
@@ -42,6 +47,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onGoToLogin, onAccessG
             plan={selectedPlan}
             onClose={() => setSelectedPlan(null)}
             onAccessGranted={onAccessGranted}
+            onOpenLegal={onOpenLegal}
           />
         )}
       </AnimatePresence>
