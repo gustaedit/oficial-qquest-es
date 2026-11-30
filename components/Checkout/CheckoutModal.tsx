@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { motion } from 'motion/react';
 import { Shield, ArrowRight, X, Lock, CreditCard, Zap, Copy, Check, Loader2, QrCode } from 'lucide-react';
 import { Payment, initMercadoPago } from '@mercadopago/sdk-react';
-import { supabase } from '../../lib/supabase';
+import { supabase, getMercadoPagoPublicKey } from '../../lib/supabase';
 import { registerStudentSchema } from '../../lib/validation';
 import type { SelectedPlan } from '../Landing/Pricing';
 
@@ -54,7 +54,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const [copiedPix, setCopiedPix] = useState(false);
 
   useEffect(() => {
-    const publicKey = import.meta.env.VITE_MERCADO_PAGO_PUBLIC_KEY;
+    const publicKey = getMercadoPagoPublicKey();
     if (!mpBrickInitialized && publicKey) {
       initMercadoPago(publicKey, { locale: 'pt-BR' });
       mpBrickInitialized = true;
@@ -436,7 +436,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
           {step === 'payment' && !loading && preferenceId && (
             <div className="animate-in">
-              {import.meta.env.VITE_MERCADO_PAGO_PUBLIC_KEY ? (
+              {getMercadoPagoPublicKey() ? (
                 <Payment
                   initialization={{ preferenceId, amount: plan.price }}
                   customization={{

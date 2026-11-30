@@ -134,8 +134,16 @@ function getSupabaseClients(): {
   admin: SupabaseClient<Database> | null;
   pub: SupabaseClient<Database> | null;
 } {
-  const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '';
-  const supabaseAnonKey = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || '';
+  const supabaseUrl =
+    process.env.SUPABASE_URL ||
+    process.env.VITE_SUPABASE_URL ||
+    process.env.NEXT_PUBLIC_SUPABASE_URL ||
+    '';
+  const supabaseAnonKey =
+    process.env.SUPABASE_ANON_KEY ||
+    process.env.VITE_SUPABASE_ANON_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+    '';
   const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
 
   const validUrl =
@@ -422,6 +430,27 @@ async function startServer() {
   const statusLimiter = createRateLimiter({ name: 'status', limit: 60, windowMs: 5 * 60 * 1000 });
   const questionsLimiter = createRateLimiter({ name: 'questions', limit: 60, windowMs: 60 * 1000 });
   const webhookLimiter = createRateLimiter({ name: 'webhook', limit: 120, windowMs: 60 * 1000 });
+
+  // ── CONFIGURAÇÃO PÚBLICA EM RUNTIME (PARA BUILDS SEM VITE_* NO BUILD STEP) ──
+  app.get('/api/public-config', statusLimiter, (_req: Request, res: Response) => {
+    return res.status(200).json({
+      supabaseUrl:
+        process.env.VITE_SUPABASE_URL ||
+        process.env.SUPABASE_URL ||
+        process.env.NEXT_PUBLIC_SUPABASE_URL ||
+        '',
+      supabaseAnonKey:
+        process.env.VITE_SUPABASE_ANON_KEY ||
+        process.env.SUPABASE_ANON_KEY ||
+        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+        '',
+      mercadoPagoPublicKey:
+        process.env.VITE_MERCADO_PAGO_PUBLIC_KEY ||
+        process.env.MERCADO_PAGO_PUBLIC_KEY ||
+        process.env.NEXT_PUBLIC_MERCADO_PAGO_PUBLIC_KEY ||
+        '',
+    });
+  });
 
   // ── VALIDAÇÃO DE SESSÃO E ACESSO NO SERVIDOR ───────────────────────────────
   app.get('/api/me/access', statusLimiter, async (req: Request, res: Response) => {

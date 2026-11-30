@@ -7,6 +7,12 @@
   node_bundler = "esbuild"
 
 [[redirects]]
+  from = "/api/public-config"
+  to = "/.netlify/functions/public_config"
+  status = 200
+  force = true
+
+[[redirects]]
   from = "/api/me/access"
   to = "/.netlify/functions/me_access"
   status = 200

@@ -8,6 +8,7 @@ import { Pricing, SelectedPlan } from './Pricing';
 import { FAQ } from './FAQ';
 import { Footer } from './Footer';
 import { CheckoutModal } from '../Checkout/CheckoutModal';
+import { getMercadoPagoPublicKey } from '../../lib/supabase';
 
 interface LandingPageProps {
   onGoToLogin: () => void;
@@ -25,7 +26,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [selectedPlan, setSelectedPlan] = useState<SelectedPlan | null>(null);
 
   useEffect(() => {
-    const publicKey = import.meta.env.VITE_MERCADO_PAGO_PUBLIC_KEY;
+    const publicKey = getMercadoPagoPublicKey();
     if (!mpInitialized && publicKey) {
       initMercadoPago(publicKey, { locale: 'pt-BR' });
       mpInitialized = true;

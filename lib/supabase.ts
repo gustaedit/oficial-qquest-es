@@ -1,17 +1,19 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from './database.types';
 
-// 1. Captura correta usando o padrão do Vite (import.meta.env e prefixo VITE_)
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || '';
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
+// 1. Captura inicial via padrão Vite (import.meta.env) com fallback em runtime via /api/public-config
+const buildSupabaseUrl = import.meta.env.VITE_SUPABASE_URL || '';
+const buildSupabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
+let runtimeMpPublicKey = import.meta.env.VITE_MERCADO_PAGO_PUBLIC_KEY || '';
 
-const isConfigured =
-  Boolean(supabaseUrl) &&
-  Boolean(supabaseAnonKey) &&
-  (supabaseUrl.startsWith('http://') || supabaseUrl.startsWith('https://'));
+function isValidHttpUrl(url: string): boolean {
+  return Boolean(url) && (url.startsWith('http://') || url.startsWith('https://'));
+}
+
+const isConfiguredAtBuild =
+  isValidHttpUrl(buildSupabaseUrl) && Boolean(buildSupabaseAnonKey);
 
 function createMockSupabaseClient(): SupabaseClient<Database> {
-  console.warn('[AI Studio] Supabase env vars not configured — using in-memory fallback client.');
 
   const SESSION_KEY = 'ai_studio_mock_session';
   const listeners = new Set<(event: string, session: any) => void>();
@@ -125,7 +127,60 @@ function createMockSupabaseClient(): SupabaseClient<Database> {
   } as unknown as SupabaseClient<Database>;
 }
 
-// 3. Inicialização segura e tipada (com fallback caso variáveis não estejam configuradas)
-export const supabase: SupabaseClient<Database> = isConfigured
-  ? createClient<Database>(supabaseUrl, supabaseAnonKey)
+// 3. Inicialização segura e tipada (carrega /api/public-config em runtime caso VITE_* não tenha sido injetado no build)
+export let supabase: SupabaseClient<Database> = isConfiguredAtBuild
+  ? createClient<Database>(buildSupabaseUrl, buildSupabaseAnonKey)
   : createMockSupabaseClient();
+
+export function getMercadoPagoPublicKey(): string {
+  return runtimeMpPublicKey;
+}
+
+let configInitPromise: Promise<void> | null = null;
+
+export function initPublicConfig(): Promise<void> {
+  if (configInitPromise) return configInitPromise;
+
+  configInitPromise = (async () => {
+    if (isConfiguredAtBuild && runtimeMpPublicKey) {
+      return;
+    }
+
+    try {
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 4000);
+      const res = await fetch('/api/public-config', {
+        signal: controller.signal,
+        cache: 'no-store',
+      });
+      window.clearTimeout(timeoutId);
+
+      if (res.ok) {
+        const cfg = (await res.json()) as {
+          supabaseUrl?: string;
+          supabaseAnonKey?: string;
+          mercadoPagoPublicKey?: string;
+        };
+
+        if (cfg.mercadoPagoPublicKey && !runtimeMpPublicKey) {
+          runtimeMpPublicKey = cfg.mercadoPagoPublicKey;
+        }
+
+        if (!isConfiguredAtBuild && isValidHttpUrl(cfg.supabaseUrl || '') && cfg.supabaseAnonKey) {
+          supabase = createClient<Database>(cfg.supabaseUrl!, cfg.supabaseAnonKey);
+          return;
+        }
+      }
+    } catch {
+      // ignore runtime config fetch error and keep build-time or fallback client
+    }
+
+    if (!isConfiguredAtBuild) {
+      console.warn(
+        '[Projeto Selva] Variáveis VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY ausentes — operando em modo demonstração local.'
+      );
+    }
+  })();
+
+  return configInitPromise;
+}
