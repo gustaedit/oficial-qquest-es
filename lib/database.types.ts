@@ -230,6 +230,70 @@ export interface Database {
         Update: Partial<Database['public']['Tables']['question_comments']['Insert']>;
         Relationships: [];
       };
+      mission_progress: {
+        Row: {
+          id: string;
+          user_id: string;
+          mission_id: string;
+          title: string | null;
+          filters: Json;
+          answered_question_ids: string[];
+          seen_question_ids: string[];
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          user_id: string;
+          mission_id: string;
+          title?: string | null;
+          filters?: Json;
+          answered_question_ids?: string[];
+          seen_question_ids?: string[];
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<Database['public']['Tables']['mission_progress']['Insert']>;
+        Relationships: [];
+      };
+      simulado_sessions: {
+        Row: {
+          id: string;
+          user_id: string;
+          exam_id: string;
+          title: string;
+          status: 'in_progress' | 'completed' | 'abandoned';
+          config: Json;
+          question_ids: string[];
+          current_index: number;
+          answers: Json;
+          duration_seconds: number;
+          elapsed_seconds: number;
+          remaining_seconds: number | null;
+          started_at: string;
+          completed_at: string | null;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          user_id: string;
+          exam_id: string;
+          title: string;
+          status?: 'in_progress' | 'completed' | 'abandoned';
+          config?: Json;
+          question_ids: string[];
+          current_index?: number;
+          answers?: Json;
+          duration_seconds?: number;
+          elapsed_seconds?: number;
+          remaining_seconds?: number | null;
+          started_at?: string;
+          completed_at?: string | null;
+          updated_at?: string;
+        };
+        Update: Partial<Database['public']['Tables']['simulado_sessions']['Insert']>;
+        Relationships: [];
+      };
     };
     Views: Record<string, never>;
     Functions: {
@@ -240,6 +304,17 @@ export interface Database {
       increment_comment_like: {
         Args: { p_comment_id: string };
         Returns: undefined;
+      };
+      record_mission_question: {
+        Args: {
+          p_mission_id: string;
+          p_question_id: string;
+          p_answered?: boolean;
+          p_seen?: boolean;
+          p_filters?: Json;
+          p_title?: string | null;
+        };
+        Returns: Database['public']['Tables']['mission_progress']['Row'];
       };
     };
     Enums: Record<string, never>;

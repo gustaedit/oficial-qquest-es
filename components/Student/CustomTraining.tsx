@@ -255,7 +255,7 @@ export const CustomTraining: React.FC<CustomTrainingProps> = ({
           </div>
 
           <div className="space-y-6">
-            <div className="bg-white/50 dark:bg-white/[0.02] border border-gray-300 dark:border-white/10 p-6 rounded-[2.5rem] space-y-6 flex flex-col justify-between h-full">
+            <div className="reading-card bg-white/50 dark:bg-white/[0.02] border border-gray-300 dark:border-white/10 p-4 sm:p-6 rounded-2xl md:rounded-[2.5rem] space-y-6 flex flex-col justify-between h-full">
               <div className="space-y-6">
                 <div>
                   <label className="text-[10px] font-black uppercase text-gray-500 flex items-center gap-2 ml-2 mb-3"><BarChart className="w-3.5 h-3.5 text-primary" /> Volume do Lote</label>
@@ -304,7 +304,16 @@ export const CustomTraining: React.FC<CustomTrainingProps> = ({
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {savedScenarios.map(s => (
-                <div key={s.id} onClick={() => onStart({ ...s.filters, answeredQuestionIds: s.answered_question_ids })} className="group p-6 bg-white dark:bg-white/[0.02] border border-gray-300 dark:border-white/5 rounded-[2rem] hover:border-primary/40 transition-all text-left cursor-pointer flex justify-between items-center">
+                <div
+                  key={s.id}
+                  onClick={() => onStart({
+                    ...s.filters,
+                    scenarioId: s.id,
+                    scenarioTitle: s.title,
+                    answeredQuestionIds: s.answered_question_ids,
+                  })}
+                  className="reading-card group p-4 md:p-6 bg-white dark:bg-white/[0.02] border border-gray-300 dark:border-white/5 rounded-2xl md:rounded-[2rem] hover:border-primary/40 transition-all text-left cursor-pointer flex justify-between items-center"
+                >
                   <div className="space-y-2 max-w-[80%]">
                     <div className="flex items-center gap-3"><div className="p-2 bg-primary/10 rounded-xl group-hover:bg-primary group-hover:text-black transition-all"><Play className="w-3 h-3 fill-current" /></div><span className="text-[9px] font-black text-primary uppercase tracking-widest">{s.filters.limit || '20'} Qs Operacionais</span></div>
                     <h4 className="text-base font-black uppercase italic text-gray-900 dark:text-white truncate">{s.title}</h4>
@@ -359,11 +368,11 @@ const SelectSection: React.FC<SelectSectionProps> = ({ icon, label, value, optio
       <label htmlFor={triggerId} className="text-[10px] font-black uppercase text-gray-500 flex items-center gap-2 ml-2">
         {React.cloneElement(icon, { className: 'w-3.5 h-3.5' } as React.ComponentProps<any>)} {label}
       </label>
-      <button id={triggerId} type="button" aria-expanded={isOpen} onClick={() => setIsOpen(!isOpen)} className="w-full flex items-center justify-between p-4 bg-white dark:bg-white/[0.02] border border-gray-300 dark:border-white/10 rounded-2xl text-[10px] font-black uppercase tracking-wider text-gray-800 dark:text-white/60 hover:border-primary/50 transition-all"><span>{value || 'Todas'}</span><ChevronDown className={`w-4 h-4 transition-transform ${isOpen ? 'rotate-180' : ''}`} /></button>
+      <button id={triggerId} type="button" aria-expanded={isOpen} onClick={() => setIsOpen(!isOpen)} className="reading-card w-full flex items-center justify-between p-3.5 md:p-4 bg-white dark:bg-white/[0.02] border border-gray-300 dark:border-white/10 rounded-2xl text-[10px] font-black uppercase tracking-wider text-gray-800 dark:text-white/60 hover:border-primary/50 transition-all cursor-pointer"><span>{value || 'Todas'}</span><ChevronDown className={`w-4 h-4 transition-transform ${isOpen ? 'rotate-180' : ''}`} /></button>
       {isOpen && (
         <>
           <div className="fixed inset-0 z-10" onClick={() => setIsOpen(false)} />
-          <div className="absolute z-20 top-full left-0 right-0 mt-2 bg-white dark:bg-black/90 border border-gray-300 dark:border-white/10 rounded-2xl max-h-40 overflow-y-auto p-1 shadow-2xl animate-in fade-in slide-in-from-top-2 duration-200">
+          <div className="reading-card absolute z-20 top-full left-0 right-0 mt-2 bg-white dark:bg-black/90 border border-gray-300 dark:border-white/10 rounded-2xl max-h-40 overflow-y-auto p-1 shadow-2xl animate-in fade-in slide-in-from-top-2 duration-200">
             <button type="button" onClick={() => { onChange(''); setIsOpen(false); }} className={`w-full text-left p-3 rounded-xl text-[9px] font-black uppercase tracking-wider ${value === '' ? 'bg-primary text-black' : 'text-gray-500 dark:text-white/40 hover:bg-gray-100 dark:hover:bg-white/5'}`}>Todas</button>
             {options.map(opt => (
               <button type="button" key={opt} onClick={() => { onChange(opt); setIsOpen(false); }} className={`w-full text-left p-3 rounded-xl text-[9px] font-black uppercase tracking-wider ${value === opt ? 'bg-primary text-black' : 'text-gray-700 dark:text-white/40 hover:bg-gray-100 dark:hover:bg-white/5'}`}>{opt}</button>

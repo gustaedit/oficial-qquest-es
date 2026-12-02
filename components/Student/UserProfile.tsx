@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../../lib/supabase';
-import { Mail, Lock, ShieldCheck, CreditCard, RefreshCcw, CheckCircle2, Loader2 } from 'lucide-react';
+import { Mail, Lock, ShieldCheck, CreditCard, RefreshCcw, CheckCircle2, Loader2, Palette } from 'lucide-react';
+import { ThemeSelector } from './ThemeSelector';
 
 interface AccessInfo {
   planType: string;
@@ -102,32 +103,44 @@ export const UserProfile: React.FC<UserProfileProps> = ({ accessInfo }) => {
   if (loading) return <div className="flex justify-center py-20"><Loader2 className="w-8 h-8 animate-spin text-primary" /></div>;
 
   return (
-    <div className="max-w-4xl mx-auto space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
+    <div className="max-w-4xl mx-auto space-y-6 md:space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
 
       {/* CARD DE IDENTIDADE */}
-      <div className="bg-white dark:bg-white/[0.03] border border-gray-300 dark:border-white/10 p-8 rounded-[2.5rem] flex flex-col md:flex-row items-center gap-8">
-        <div className="w-20 h-20 bg-primary flex items-center justify-center rounded-3xl shadow-lg shadow-primary/20">
-          <span className="text-3xl font-black text-black">{user?.email?.substring(0, 2).toUpperCase()}</span>
+      <div className="reading-card bg-white dark:bg-white/[0.03] border border-gray-300 dark:border-white/10 p-5 md:p-8 rounded-2xl md:rounded-[2.5rem] flex flex-col md:flex-row items-center gap-5 md:gap-8">
+        <div className="w-16 h-16 md:w-20 md:h-20 bg-primary flex items-center justify-center rounded-2xl md:rounded-3xl shadow-lg shadow-primary/20">
+          <span className="text-2xl md:text-3xl font-black text-black">{user?.email?.substring(0, 2).toUpperCase()}</span>
         </div>
-        <div className="text-center md:text-left flex-1">
-          <h3 className="text-2xl font-black uppercase italic text-gray-900 dark:text-white">Perfil Operacional</h3>
-          <div className="flex flex-wrap justify-center md:justify-start gap-4 mt-2">
-            <div className="flex items-center gap-2 text-gray-500 dark:text-white/40 text-[10px] font-black uppercase tracking-widest">
+        <div className="text-center md:text-left flex-1 min-w-0">
+          <h3 className="text-xl md:text-2xl font-black uppercase italic text-gray-900 dark:text-white">Perfil Operacional</h3>
+          <div className="flex flex-wrap justify-center md:justify-start gap-3 md:gap-4 mt-2">
+            <div className="reading-muted flex items-center gap-2 text-gray-500 dark:text-white/40 text-[10px] font-black uppercase tracking-widest">
               <Mail className="w-3.5 h-3.5" /> {user?.email}
             </div>
-            <div className="flex items-center gap-2 text-emerald-500 text-[10px] font-black uppercase tracking-widest">
+            <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-500 text-[10px] font-black uppercase tracking-widest">
               <ShieldCheck className="w-3.5 h-3.5" /> Conta Ativa
             </div>
           </div>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+      {/* TEMA DE LEITURA */}
+      <section className="reading-card bg-white dark:bg-white/[0.03] border border-gray-300 dark:border-white/10 p-5 md:p-8 rounded-2xl md:rounded-[2.5rem] space-y-4">
+        <div className="flex items-center gap-3">
+          <div className="reading-badge p-3 bg-gray-100 dark:bg-white/5 rounded-2xl text-primary"><Palette className="w-5 h-5" /></div>
+          <div>
+            <h4 className="text-sm font-black uppercase tracking-widest">Tema de Leitura</h4>
+            <p className="reading-muted text-xs text-gray-500 dark:text-white/40">Escolha a paleta ideal para conforto visual durante os estudos</p>
+          </div>
+        </div>
+        <ThemeSelector variant="grid" />
+      </section>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6 md:gap-8">
 
         {/* SEGURANÇA */}
-        <section className="bg-white dark:bg-white/[0.03] border border-gray-300 dark:border-white/10 p-8 rounded-[2.5rem] space-y-6">
+        <section className="reading-card bg-white dark:bg-white/[0.03] border border-gray-300 dark:border-white/10 p-5 md:p-8 rounded-2xl md:rounded-[2.5rem] space-y-6">
           <div className="flex items-center gap-4">
-            <div className="p-3 bg-gray-100 dark:bg-white/5 rounded-2xl text-primary"><Lock className="w-5 h-5" /></div>
+            <div className="reading-badge p-3 bg-gray-100 dark:bg-white/5 rounded-2xl text-primary"><Lock className="w-5 h-5" /></div>
             <h4 className="text-sm font-black uppercase tracking-widest">Segurança</h4>
           </div>
 
@@ -158,22 +171,22 @@ export const UserProfile: React.FC<UserProfileProps> = ({ accessInfo }) => {
         </section>
 
         {/* SUBSCRIÇÃO */}
-        <section className="bg-white dark:bg-white/[0.03] border border-gray-300 dark:border-white/10 p-8 rounded-[2.5rem] space-y-6">
+        <section className="reading-card bg-white dark:bg-white/[0.03] border border-gray-300 dark:border-white/10 p-5 md:p-8 rounded-2xl md:rounded-[2.5rem] space-y-6">
           <div className="flex items-center gap-4">
-            <div className="p-3 bg-gray-100 dark:bg-white/5 rounded-2xl text-primary"><CreditCard className="w-5 h-5" /></div>
+            <div className="reading-badge p-3 bg-gray-100 dark:bg-white/5 rounded-2xl text-primary"><CreditCard className="w-5 h-5" /></div>
             <h4 className="text-sm font-black uppercase tracking-widest">Assinatura</h4>
           </div>
-          <div className="p-6 bg-primary/5 border border-primary/20 rounded-[2rem]">
+          <div className="reading-badge p-5 md:p-6 bg-primary/5 border border-primary/20 rounded-2xl md:rounded-[2rem]">
             <p className="text-[10px] font-black text-primary uppercase mb-1">Status do Plano</p>
             <h5 className="text-2xl font-black italic uppercase text-gray-900 dark:text-white">{planTitle}</h5>
             {formattedExpiry && (
-              <p className="text-[11px] font-bold text-gray-500 dark:text-white/50 mt-1">
+              <p className="reading-muted text-[11px] font-bold text-gray-500 dark:text-white/50 mt-1">
                 Válido até: <span className="text-primary">{formattedExpiry}</span>
               </p>
             )}
             <ul className="mt-4 space-y-2">
-              <li className="flex items-center gap-2 text-[9px] font-black uppercase text-gray-400"><CheckCircle2 className="w-3 h-3 text-primary" /> Acesso Total PC-BA</li>
-              <li className="flex items-center gap-2 text-[9px] font-black uppercase text-gray-400"><CheckCircle2 className="w-3 h-3 text-primary" /> Simulados Ilimitados</li>
+              <li className="flex items-center gap-2 text-[9px] font-black uppercase text-gray-600 dark:text-gray-400"><CheckCircle2 className="w-3 h-3 text-primary" /> Acesso Total PC-BA</li>
+              <li className="flex items-center gap-2 text-[9px] font-black uppercase text-gray-600 dark:text-gray-400"><CheckCircle2 className="w-3 h-3 text-primary" /> Simulados Ilimitados</li>
             </ul>
           </div>
         </section>

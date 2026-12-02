@@ -62,3 +62,42 @@ export interface AppState {
   tags: Tags;
   attempts: UserAttempt[];
 }
+
+export interface MissionProgress {
+  mission_id: string;
+  title?: string | null;
+  answered_question_ids: string[];
+  seen_question_ids: string[];
+  updated_at?: string;
+}
+
+export interface SimuladoAnswerRecord {
+  question_id: string;
+  selected_option: string;
+  is_correct: boolean;
+  answered_at: string;
+  time_spent_ms?: number;
+  discipline?: string;
+  topic?: string;
+}
+
+export type SimuladoSessionStatus = 'in_progress' | 'completed' | 'abandoned';
+
+export interface SimuladoSession {
+  id: string;
+  user_id: string;
+  exam_id: string;
+  title: string;
+  status: SimuladoSessionStatus;
+  config: Record<string, any>;
+  question_ids: string[];
+  current_index: number;
+  answers: Record<string, SimuladoAnswerRecord>;
+  duration_seconds: number;
+  elapsed_seconds: number;
+  remaining_seconds: number | null;
+  started_at: string;
+  completed_at?: string | null;
+  updated_at: string;
+}
+

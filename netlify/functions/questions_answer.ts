@@ -39,7 +39,7 @@ export const handler = async (event: NetlifyEvent) => {
       return json(400, { error: parsed.error.issues[0]?.message || 'Dados inválidos.' }, rl.headers);
     }
 
-    const { questionId, selectedOptionId } = parsed.data;
+    const { questionId, selectedOptionId, missionId } = parsed.data;
     const { data: dbQuestion } = await auth.admin
       .from('questions')
       .select('id, correctOptionId, comment')
@@ -55,6 +55,50 @@ export const handler = async (event: NetlifyEvent) => {
 
     const correctOptionId = String(source.correctOptionId || '').toLowerCase();
     const isCorrect = selectedOptionId.toLowerCase() === correctOptionId;
+
+    if (missionId && auth.user) {
+      try {
+        const { data: existing, error: fetchErr } = await auth.admin
+          .from('mission_progress')
+          .select('answered_question_ids, seen_question_ids')
+          .eq('user_id', auth.user.id)
+          .eq('mission_id', missionId)
+          .maybeSingle();
+
+        if (!fetchErr) {
+          const nextAnswered = [
+            ...new Set([...(existing?.answered_question_ids || []).map(String), String(questionId)]),
+          ];
+          const nextSeen = [
+            ...new Set([...(existing?.seen_question_ids || []).map(String), String(questionId)]),
+          ];
+
+          await auth.admin.from('mission_progress').upsert(
+            {
+              user_id: auth.user.id,
+              mission_id: missionId,
+              answered_question_ids: nextAnswered,
+              seen_question_ids: nextSeen,
+              updated_at: new Date().toISOString(),
+            },
+            { onConflict: 'user_id,mission_id' }
+          );
+
+          if (missionId.startsWith('scenario:')) {
+            const scenarioId = missionId.slice('scenario:'.length);
+            if (scenarioId) {
+              await auth.admin
+                .from('training_scenarios')
+                .update({ answered_question_ids: nextAnswered, updated_at: new Date().toISOString() })
+                .eq('id', scenarioId)
+                .eq('user_id', auth.user.id);
+            }
+          }
+        }
+      } catch (missionErr: any) {
+        console.warn('Falha não-bloqueante ao gravar missão:', missionErr?.message || missionErr);
+      }
+    }
 
     return json(
       200,

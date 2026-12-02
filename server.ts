@@ -11,13 +11,20 @@ import {
   createCommentSchema,
   createPreferenceSchema,
   createScenarioSchema,
+  createSimuladoSessionSchema,
+  missionIdSchema,
+  missionProgressUpdateSchema,
+  missionQuestionsRequestSchema,
+  missionResetSchema,
   paymentStatusQuerySchema,
   processPaymentSchema,
   registerStudentSchema,
   submitAnswerSchema,
+  updateSimuladoSessionSchema,
   uuidOrIdParamSchema,
   webhookMercadoPagoSchema,
 } from './lib/validation.ts';
+import { filterQuestionsByCriteria, shuffleQuestions } from './lib/studyProgress.ts';
 import { INITIAL_PACKAGES, INITIAL_QUESTIONS, INITIAL_TAGS } from './constants.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -288,6 +295,100 @@ function stripQuestionAnswerFields(q: any) {
   };
 }
 
+function isMissingRelationError(err: any): boolean {
+  const code = String(err?.code || '');
+  const msg = String(err?.message || '').toLowerCase();
+  return code === '42P01' || code === 'PGRST205' || msg.includes('does not exist') || msg.includes('schema cache');
+}
+
+async function loadAllRawQuestions(supabaseAdmin: SupabaseClient<Database>) {
+  const [qRes1, qRes2, qRes3, qRes4, qRes5] = await Promise.all([
+    supabaseAdmin.from('questions').select('*').range(0, 999).order('createdAt', { ascending: false }),
+    supabaseAdmin.from('questions').select('*').range(1000, 1999).order('createdAt', { ascending: false }),
+    supabaseAdmin.from('questions').select('*').range(2000, 2999).order('createdAt', { ascending: false }),
+    supabaseAdmin.from('questions').select('*').range(3000, 3999).order('createdAt', { ascending: false }),
+    supabaseAdmin.from('questions').select('*').range(4000, 4999).order('createdAt', { ascending: false }),
+  ]);
+
+  const dbQuestions = [
+    ...(qRes1.data || []),
+    ...(qRes2.data || []),
+    ...(qRes3.data || []),
+    ...(qRes4.data || []),
+    ...(qRes5.data || []),
+  ];
+
+  return (dbQuestions.length > 0 ? dbQuestions : INITIAL_QUESTIONS) as Record<string, any>[];
+}
+
+async function upsertMissionProgressServer(
+  supabaseAdmin: SupabaseClient<Database>,
+  userId: string,
+  missionId: string,
+  opts: {
+    title?: string;
+    filters?: Record<string, unknown>;
+    addAnsweredIds?: string[];
+    addSeenIds?: string[];
+  }
+): Promise<{ answered_question_ids: string[]; seen_question_ids: string[]; schemaPending?: boolean }> {
+  const addAnswered = (opts.addAnsweredIds || []).map(String).filter(Boolean);
+  const addSeen = (opts.addSeenIds || []).map(String).filter(Boolean);
+
+  const { data: existing, error: fetchError } = await supabaseAdmin
+    .from('mission_progress')
+    .select('*')
+    .eq('user_id', userId)
+    .eq('mission_id', missionId)
+    .maybeSingle();
+
+  if (fetchError) {
+    if (isMissingRelationError(fetchError)) {
+      return { answered_question_ids: addAnswered, seen_question_ids: addSeen, schemaPending: true };
+    }
+    throw fetchError;
+  }
+
+  const nextAnswered = [
+    ...new Set([...(existing?.answered_question_ids || []).map(String), ...addAnswered]),
+  ];
+  const nextSeen = [
+    ...new Set([...(existing?.seen_question_ids || []).map(String), ...addSeen, ...addAnswered]),
+  ];
+
+  const { error: upsertError } = await supabaseAdmin
+    .from('mission_progress')
+    .upsert(
+      {
+        user_id: userId,
+        mission_id: missionId,
+        title: opts.title ?? existing?.title ?? null,
+        filters: (opts.filters ?? existing?.filters ?? {}) as Json,
+        answered_question_ids: nextAnswered,
+        seen_question_ids: nextSeen,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'user_id,mission_id' }
+    );
+
+  if (upsertError && !isMissingRelationError(upsertError)) {
+    throw upsertError;
+  }
+
+  if (missionId.startsWith('scenario:') && addAnswered.length > 0) {
+    const scenarioId = missionId.slice('scenario:'.length);
+    if (scenarioId) {
+      await supabaseAdmin
+        .from('training_scenarios')
+        .update({ answered_question_ids: nextAnswered, updated_at: new Date().toISOString() })
+        .eq('id', scenarioId)
+        .eq('user_id', userId);
+    }
+  }
+
+  return { answered_question_ids: nextAnswered, seen_question_ids: nextSeen };
+}
+
 interface GrantAccessParams {
   supabaseAdmin: SupabaseClient<Database>;
   userId: string;
@@ -551,7 +652,7 @@ async function startServer() {
         return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Dados inválidos.' });
       }
 
-      const { questionId, selectedOptionId } = parsed.data;
+      const { questionId, selectedOptionId, missionId } = parsed.data;
       const supabaseAdmin = req.supabaseAdmin!;
 
       const { data: dbQuestion } = await supabaseAdmin
@@ -570,6 +671,17 @@ async function startServer() {
       const correctOptionId = String(source.correctOptionId || '').toLowerCase();
       const isCorrect = selectedOptionId.toLowerCase() === correctOptionId;
 
+      if (missionId) {
+        try {
+          await upsertMissionProgressServer(supabaseAdmin, req.authUser!.id, missionId, {
+            addAnsweredIds: [questionId],
+            addSeenIds: [questionId],
+          });
+        } catch (missionErr: any) {
+          console.warn('Falha não-bloqueante ao registrar progresso da missão:', missionErr?.message || missionErr);
+        }
+      }
+
       return res.status(200).json({
         isCorrect,
         correctOptionId,
@@ -578,6 +690,507 @@ async function startServer() {
     } catch (error: any) {
       console.error('Erro em POST /api/questions/answer:', error?.message || error);
       return res.status(500).json({ error: 'Erro ao validar resposta.' });
+    }
+  });
+
+  // ── MISSÕES SEM REPETIÇÃO (DEDUPLICAÇÃO NO BANCO + CONTROLE DE PROGRESSO) ──
+  app.get('/api/missions', questionsLimiter, requireActiveAccess, async (req: AuthedRequest, res: Response) => {
+    try {
+      const missionIdParam = typeof req.query.missionId === 'string' ? req.query.missionId.trim() : '';
+      const supabaseAdmin = req.supabaseAdmin!;
+
+      if (missionIdParam) {
+        const parsedId = missionIdSchema.safeParse(missionIdParam);
+        if (!parsedId.success) {
+          return res.status(400).json({ error: 'missionId inválido.' });
+        }
+
+        const { data, error } = await supabaseAdmin
+          .from('mission_progress')
+          .select('*')
+          .eq('user_id', req.authUser!.id)
+          .eq('mission_id', parsedId.data)
+          .maybeSingle();
+
+        if (error) {
+          if (isMissingRelationError(error)) {
+            return res.status(200).json({ progress: null, schemaPending: true });
+          }
+          return res.status(500).json({ error: 'Erro ao consultar progresso da missão.' });
+        }
+        return res.status(200).json({ progress: data || null });
+      }
+
+      const { data, error } = await supabaseAdmin
+        .from('mission_progress')
+        .select('*')
+        .eq('user_id', req.authUser!.id)
+        .order('updated_at', { ascending: false })
+        .limit(30);
+
+      if (error) {
+        if (isMissingRelationError(error)) {
+          return res.status(200).json({ missions: [], schemaPending: true });
+        }
+        return res.status(500).json({ error: 'Erro ao listar missões.' });
+      }
+
+      return res.status(200).json({ missions: data || [] });
+    } catch (error: any) {
+      console.error('Erro em GET /api/missions:', error?.message || error);
+      return res.status(500).json({ error: 'Erro ao consultar missões.' });
+    }
+  });
+
+  app.post('/api/missions/questions', questionsLimiter, requireActiveAccess, async (req: AuthedRequest, res: Response) => {
+    try {
+      const parsed = missionQuestionsRequestSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Parâmetros da missão inválidos.' });
+      }
+
+      const { missionId, filters, excludeQuestionIds } = parsed.data;
+      const supabaseAdmin = req.supabaseAdmin!;
+      const userId = req.authUser!.id;
+
+      const [rawQuestions, progressRes] = await Promise.all([
+        loadAllRawQuestions(supabaseAdmin),
+        supabaseAdmin
+          .from('mission_progress')
+          .select('answered_question_ids, seen_question_ids')
+          .eq('user_id', userId)
+          .eq('mission_id', missionId)
+          .maybeSingle(),
+      ]);
+
+      let scenarioAnswered: string[] = [];
+      if (missionId.startsWith('scenario:')) {
+        const scenarioId = missionId.slice('scenario:'.length);
+        if (scenarioId) {
+          const { data: scenarioData } = await supabaseAdmin
+            .from('training_scenarios')
+            .select('answered_question_ids')
+            .eq('id', scenarioId)
+            .eq('user_id', userId)
+            .maybeSingle();
+          if (Array.isArray(scenarioData?.answered_question_ids)) {
+            scenarioAnswered = scenarioData.answered_question_ids.map(String);
+          }
+        }
+      }
+
+      const dbAnswered = progressRes.data?.answered_question_ids?.map(String) || [];
+      const dbSeen = progressRes.data?.seen_question_ids?.map(String) || [];
+
+      const matching = filterQuestionsByCriteria(rawQuestions, filters);
+      const matchingIds = new Set(matching.map((q: any) => String(q.id)));
+
+      const answeredInMission = new Set<string>(
+        [...dbAnswered, ...scenarioAnswered, ...excludeQuestionIds.map(String)].filter((id) =>
+          matchingIds.has(id)
+        )
+      );
+      const seenInMission = new Set<string>(
+        dbSeen.filter((id) => matchingIds.has(id) && !answeredInMission.has(id))
+      );
+
+      // Exclui questões já respondidas e prioriza não-vistas na mesma missão
+      const neverSeenPool = matching.filter(
+        (q: any) => !answeredInMission.has(String(q.id)) && !seenInMission.has(String(q.id))
+      );
+      const seenUnansweredPool = matching.filter(
+        (q: any) => !answeredInMission.has(String(q.id)) && seenInMission.has(String(q.id))
+      );
+
+      const candidatePool = neverSeenPool.length > 0 ? neverSeenPool : seenUnansweredPool;
+      const rawLimit = filters?.limit !== undefined ? Number(filters.limit) : NaN;
+      const shuffled = shuffleQuestions(candidatePool);
+      const batch = Number.isInteger(rawLimit) && rawLimit > 0 ? shuffled.slice(0, rawLimit) : shuffled;
+
+      const totalMatching = matching.length;
+      const completedCount = answeredInMission.size;
+      const remainingCount = Math.max(0, totalMatching - completedCount);
+
+      return res.status(200).json({
+        missionId,
+        questions: batch.map(stripQuestionAnswerFields),
+        totalMatching,
+        completedCount,
+        remainingCount,
+        exhausted: totalMatching > 0 && remainingCount === 0,
+        schemaPending: Boolean(progressRes.error && isMissingRelationError(progressRes.error)),
+      });
+    } catch (error: any) {
+      console.error('Erro em POST /api/missions/questions:', error?.message || error);
+      return res.status(500).json({ error: 'Erro ao montar questões da missão.' });
+    }
+  });
+
+  app.post('/api/missions/progress', questionsLimiter, requireActiveAccess, async (req: AuthedRequest, res: Response) => {
+    try {
+      const parsed = missionProgressUpdateSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Dados de progresso inválidos.' });
+      }
+
+      const result = await upsertMissionProgressServer(req.supabaseAdmin!, req.authUser!.id, parsed.data.missionId, {
+        title: parsed.data.title,
+        filters: parsed.data.filters,
+        addAnsweredIds: parsed.data.answeredQuestionIds,
+        addSeenIds: parsed.data.seenQuestionIds,
+      });
+
+      return res.status(200).json({ progress: result });
+    } catch (error: any) {
+      console.error('Erro em POST /api/missions/progress:', error?.message || error);
+      return res.status(500).json({ error: 'Erro ao salvar progresso da missão.' });
+    }
+  });
+
+  app.post('/api/missions/reset', questionsLimiter, requireActiveAccess, async (req: AuthedRequest, res: Response) => {
+    try {
+      const parsed = missionResetSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.issues[0]?.message || 'missionId inválido.' });
+      }
+
+      const missionId = parsed.data.missionId;
+      const userId = req.authUser!.id;
+      const supabaseAdmin = req.supabaseAdmin!;
+
+      const { error } = await supabaseAdmin
+        .from('mission_progress')
+        .delete()
+        .eq('user_id', userId)
+        .eq('mission_id', missionId);
+
+      if (error && !isMissingRelationError(error)) {
+        return res.status(500).json({ error: 'Erro ao reiniciar missão.' });
+      }
+
+      if (missionId.startsWith('scenario:')) {
+        const scenarioId = missionId.slice('scenario:'.length);
+        if (scenarioId) {
+          await supabaseAdmin
+            .from('training_scenarios')
+            .update({ answered_question_ids: [], last_question_index: 0 })
+            .eq('id', scenarioId)
+            .eq('user_id', userId);
+        }
+      }
+
+      return res.status(200).json({ reset: true, missionId });
+    } catch (error: any) {
+      console.error('Erro em POST /api/missions/reset:', error?.message || error);
+      return res.status(500).json({ error: 'Erro ao reiniciar missão.' });
+    }
+  });
+
+  app.delete('/api/missions/:missionId', questionsLimiter, requireActiveAccess, async (req: AuthedRequest, res: Response) => {
+    try {
+      let rawMissionId = String(req.params.missionId || '');
+      try {
+        rawMissionId = decodeURIComponent(rawMissionId);
+      } catch {
+        // keep raw string if malformed URI component
+      }
+      const parsedId = missionIdSchema.safeParse(rawMissionId);
+      if (!parsedId.success) {
+        return res.status(400).json({ error: 'missionId inválido.' });
+      }
+
+      const missionId = parsedId.data;
+      const userId = req.authUser!.id;
+      const supabaseAdmin = req.supabaseAdmin!;
+
+      const { error } = await supabaseAdmin
+        .from('mission_progress')
+        .delete()
+        .eq('user_id', userId)
+        .eq('mission_id', missionId);
+
+      if (error && !isMissingRelationError(error)) {
+        return res.status(500).json({ error: 'Erro ao reiniciar missão.' });
+      }
+
+      if (missionId.startsWith('scenario:')) {
+        const scenarioId = missionId.slice('scenario:'.length);
+        if (scenarioId) {
+          await supabaseAdmin
+            .from('training_scenarios')
+            .update({ answered_question_ids: [], last_question_index: 0 })
+            .eq('id', scenarioId)
+            .eq('user_id', userId);
+        }
+      }
+
+      return res.status(200).json({ reset: true, missionId });
+    } catch (error: any) {
+      console.error('Erro em DELETE /api/missions/:missionId:', error?.message || error);
+      return res.status(500).json({ error: 'Erro ao reiniciar missão.' });
+    }
+  });
+
+  // ── SESSÕES DE SIMULADO (RETOMADA EXATA DE PROGRESSO, RESPOSTAS E TEMPO) ──
+  app.get('/api/simulado-sessions', questionsLimiter, requireActiveAccess, async (req: AuthedRequest, res: Response) => {
+    try {
+      const supabaseAdmin = req.supabaseAdmin!;
+      const userId = req.authUser!.id;
+      const examId = typeof req.query.examId === 'string' ? req.query.examId.trim() : '';
+      const rawStatus = typeof req.query.status === 'string' ? req.query.status.trim() : 'in_progress';
+      const status: 'in_progress' | 'completed' | 'abandoned' | 'all' =
+        rawStatus === 'completed' || rawStatus === 'abandoned' || rawStatus === 'all'
+          ? rawStatus
+          : 'in_progress';
+
+      let query = supabaseAdmin
+        .from('simulado_sessions')
+        .select('*')
+        .eq('user_id', userId)
+        .order('updated_at', { ascending: false });
+
+      if (examId) {
+        query = query.eq('exam_id', examId);
+      }
+      if (status !== 'all') {
+        query = query.eq('status', status);
+      }
+
+      const { data, error } = await query.limit(20);
+      if (error) {
+        if (isMissingRelationError(error)) {
+          return res.status(200).json({ session: null, sessions: [], revealedAnswers: {}, schemaPending: true });
+        }
+        return res.status(500).json({ error: 'Erro ao carregar sessões de simulado.' });
+      }
+
+      const sessions = data || [];
+      if (examId) {
+        const activeSession = sessions[0] || null;
+        const revealedAnswers: Record<string, { correctOptionId: string; comment: string }> = {};
+
+        if (activeSession && activeSession.answers && typeof activeSession.answers === 'object') {
+          const answeredIds = Object.keys(activeSession.answers as Record<string, unknown>);
+          if (answeredIds.length > 0) {
+            const { data: qRows } = await supabaseAdmin
+              .from('questions')
+              .select('id, correctOptionId, comment')
+              .in('id', answeredIds);
+
+            for (const qId of answeredIds) {
+              const row = qRows?.find((r) => String(r.id) === String(qId))
+                || INITIAL_QUESTIONS.find((q) => String(q.id) === String(qId));
+              if (row) {
+                revealedAnswers[String(qId)] = {
+                  correctOptionId: String(row.correctOptionId || '').toLowerCase(),
+                  comment: String(row.comment || ''),
+                };
+              }
+            }
+          }
+        }
+
+        return res.status(200).json({ session: activeSession, revealedAnswers });
+      }
+
+      return res.status(200).json({ sessions });
+    } catch (error: any) {
+      console.error('Erro em GET /api/simulado-sessions:', error?.message || error);
+      return res.status(500).json({ error: 'Erro ao consultar simulados em andamento.' });
+    }
+  });
+
+  app.post('/api/simulado-sessions', questionsLimiter, requireActiveAccess, async (req: AuthedRequest, res: Response) => {
+    try {
+      const parsed = createSimuladoSessionSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Dados do simulado inválidos.' });
+      }
+
+      const { examId, title, questionIds, durationSeconds, config, forceRestart } = parsed.data;
+      const supabaseAdmin = req.supabaseAdmin!;
+      const userId = req.authUser!.id;
+
+      const { data: existing, error: existingErr } = await supabaseAdmin
+        .from('simulado_sessions')
+        .select('*')
+        .eq('user_id', userId)
+        .eq('exam_id', examId)
+        .eq('status', 'in_progress')
+        .maybeSingle();
+
+      if (existingErr && isMissingRelationError(existingErr)) {
+        return res.status(200).json({
+          session: {
+            id: `local_${examId}_${Date.now()}`,
+            user_id: userId,
+            exam_id: examId,
+            title,
+            status: 'in_progress',
+            config,
+            question_ids: questionIds,
+            current_index: 0,
+            answers: {},
+            duration_seconds: durationSeconds,
+            elapsed_seconds: 0,
+            remaining_seconds: durationSeconds > 0 ? durationSeconds : null,
+            started_at: new Date().toISOString(),
+            completed_at: null,
+            updated_at: new Date().toISOString(),
+          },
+          schemaPending: true,
+        });
+      }
+
+      if (existing && !forceRestart) {
+        const revealedAnswers: Record<string, { correctOptionId: string; comment: string }> = {};
+        if (existing.answers && typeof existing.answers === 'object') {
+          const answeredIds = Object.keys(existing.answers as Record<string, unknown>);
+          if (answeredIds.length > 0) {
+            const { data: qRows } = await supabaseAdmin
+              .from('questions')
+              .select('id, correctOptionId, comment')
+              .in('id', answeredIds);
+
+            for (const qId of answeredIds) {
+              const row = qRows?.find((r) => String(r.id) === String(qId))
+                || INITIAL_QUESTIONS.find((q) => String(q.id) === String(qId));
+              if (row) {
+                revealedAnswers[String(qId)] = {
+                  correctOptionId: String(row.correctOptionId || '').toLowerCase(),
+                  comment: String(row.comment || ''),
+                };
+              }
+            }
+          }
+        }
+        return res.status(200).json({ session: existing, resumed: true, revealedAnswers });
+      }
+
+      if (existing && forceRestart) {
+        await supabaseAdmin
+          .from('simulado_sessions')
+          .update({ status: 'abandoned', completed_at: new Date().toISOString() })
+          .eq('id', existing.id)
+          .eq('user_id', userId);
+      }
+
+      const { data: created, error: insertErr } = await supabaseAdmin
+        .from('simulado_sessions')
+        .insert([
+          {
+            user_id: userId,
+            exam_id: examId,
+            title,
+            status: 'in_progress',
+            config: config as Json,
+            question_ids: questionIds,
+            current_index: 0,
+            answers: {} as Json,
+            duration_seconds: durationSeconds,
+            elapsed_seconds: 0,
+            remaining_seconds: durationSeconds > 0 ? durationSeconds : null,
+          },
+        ])
+        .select('*')
+        .single();
+
+      if (insertErr) {
+        return res.status(500).json({ error: 'Erro ao iniciar sessão do simulado.' });
+      }
+
+      return res.status(201).json({ session: created, resumed: false });
+    } catch (error: any) {
+      console.error('Erro em POST /api/simulado-sessions:', error?.message || error);
+      return res.status(500).json({ error: 'Erro ao criar sessão do simulado.' });
+    }
+  });
+
+  app.patch('/api/simulado-sessions/:id', questionsLimiter, requireActiveAccess, async (req: AuthedRequest, res: Response) => {
+    try {
+      const parsedId = uuidOrIdParamSchema.safeParse(req.params.id);
+      if (!parsedId.success) {
+        return res.status(400).json({ error: 'Identificador de sessão inválido.' });
+      }
+
+      const parsedBody = updateSimuladoSessionSchema.safeParse(req.body);
+      if (!parsedBody.success) {
+        return res.status(400).json({ error: parsedBody.error.issues[0]?.message || 'Dados de atualização inválidos.' });
+      }
+
+      const supabaseAdmin = req.supabaseAdmin!;
+      const userId = req.authUser!.id;
+      const sessionId = parsedId.data;
+
+      const { data: current, error: fetchErr } = await supabaseAdmin
+        .from('simulado_sessions')
+        .select('*')
+        .eq('id', sessionId)
+        .eq('user_id', userId)
+        .maybeSingle();
+
+      if (fetchErr) {
+        if (isMissingRelationError(fetchErr)) {
+          return res.status(200).json({ session: null, schemaPending: true });
+        }
+        return res.status(500).json({ error: 'Erro ao localizar sessão do simulado.' });
+      }
+
+      if (!current) {
+        return res.status(404).json({ error: 'Sessão do simulado não encontrada.' });
+      }
+
+      const updatePayload: Database['public']['Tables']['simulado_sessions']['Update'] = {
+        updated_at: new Date().toISOString(),
+      };
+
+      if (parsedBody.data.currentIndex !== undefined) {
+        const maxIdx = Math.max(0, (current.question_ids?.length || 1) - 1);
+        updatePayload.current_index = Math.min(parsedBody.data.currentIndex, maxIdx);
+      }
+
+      if (parsedBody.data.answers !== undefined) {
+        const existingAnswers =
+          current.answers && typeof current.answers === 'object' && !Array.isArray(current.answers)
+            ? (current.answers as Record<string, unknown>)
+            : {};
+        updatePayload.answers = {
+          ...existingAnswers,
+          ...parsedBody.data.answers,
+        } as Json;
+      }
+
+      if (parsedBody.data.elapsedSeconds !== undefined) {
+        updatePayload.elapsed_seconds = parsedBody.data.elapsedSeconds;
+      }
+
+      if (parsedBody.data.remainingSeconds !== undefined) {
+        updatePayload.remaining_seconds = parsedBody.data.remainingSeconds;
+      }
+
+      if (parsedBody.data.status !== undefined) {
+        updatePayload.status = parsedBody.data.status;
+        if (parsedBody.data.status !== 'in_progress') {
+          updatePayload.completed_at = parsedBody.data.completedAt || new Date().toISOString();
+        }
+      }
+
+      const { data: updated, error: updateErr } = await supabaseAdmin
+        .from('simulado_sessions')
+        .update(updatePayload)
+        .eq('id', sessionId)
+        .eq('user_id', userId)
+        .select('*')
+        .single();
+
+      if (updateErr) {
+        return res.status(500).json({ error: 'Erro ao salvar progresso do simulado.' });
+      }
+
+      return res.status(200).json({ session: updated });
+    } catch (error: any) {
+      console.error('Erro em PATCH /api/simulado-sessions/:id:', error?.message || error);
+      return res.status(500).json({ error: 'Erro ao salvar progresso do simulado.' });
     }
   });
 
@@ -1232,6 +1845,30 @@ async function startServer() {
 
   const distDir = path.resolve(__dirname, 'dist');
   const isProd = process.env.NODE_ENV === 'production' || !fs.existsSync(path.resolve(__dirname, 'index.html'));
+  const staticRoot = isProd ? distDir : path.resolve(__dirname, 'public');
+
+  const seoTextFiles: Array<{ route: string; file: string; contentType: string }> = [
+    { route: '/robots.txt', file: 'robots.txt', contentType: 'text/plain; charset=utf-8' },
+    { route: '/sitemap.xml', file: 'sitemap.xml', contentType: 'application/xml; charset=utf-8' },
+    { route: '/llms.txt', file: 'llms.txt', contentType: 'text/plain; charset=utf-8' },
+    { route: '/llms-full.txt', file: 'llms-full.txt', contentType: 'text/plain; charset=utf-8' },
+    { route: '/manifest.webmanifest', file: 'manifest.webmanifest', contentType: 'application/manifest+json; charset=utf-8' },
+  ];
+
+  for (const item of seoTextFiles) {
+    app.get(item.route, (_req: Request, res: Response, next: NextFunction) => {
+      const filePath = path.join(staticRoot, item.file);
+      if (!fs.existsSync(filePath)) return next();
+      let content = fs.readFileSync(filePath, 'utf-8');
+      const configuredOrigin = (process.env.APP_URL || '').trim().replace(/\/$/, '');
+      if (configuredOrigin && configuredOrigin.startsWith('http')) {
+        content = content.replaceAll('https://projetoselva.com.br', configuredOrigin);
+      }
+      res.setHeader('Content-Type', item.contentType);
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      return res.status(200).send(content);
+    });
+  }
 
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');

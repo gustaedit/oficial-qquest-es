@@ -104,6 +104,7 @@ export const submitAnswerSchema = z.object({
   questionId: z.string().trim().min(1).max(128),
   selectedOptionId: z.string().trim().min(1).max(16),
   timeSpent: z.number().int().min(0).max(86400000).optional(),
+  missionId: z.string().trim().min(1).max(256).optional(),
 });
 
 export const trainingFiltersSchema = z.object({
@@ -132,6 +133,75 @@ export const uuidOrIdParamSchema = z
   .string()
   .trim()
   .regex(/^[a-zA-Z0-9_-]{1,128}$/, 'Identificador inválido.');
+
+export const missionIdSchema = z
+  .string()
+  .trim()
+  .min(1, 'missionId obrigatório.')
+  .max(256, 'missionId muito longo.');
+
+export const missionQuestionsRequestSchema = z.object({
+  missionId: missionIdSchema,
+  title: z.string().trim().max(160).optional(),
+  filters: z
+    .object({
+      discipline: z.string().max(120).optional(),
+      disciplines: z.array(z.string().max(120)).max(30).optional(),
+      topic: z.string().max(160).optional(),
+      topics: z.array(z.string().max(160)).max(50).optional(),
+      contestClass: z.string().max(120).optional(),
+      board: z.string().max(120).optional(),
+      year: z.union([z.string().max(16), z.number()]).optional(),
+      difficulty: z.string().max(32).optional(),
+      institution: z.string().max(120).optional(),
+      limit: z.union([z.string().max(16), z.number()]).optional(),
+      hideAnswered: z.boolean().optional(),
+    })
+    .passthrough()
+    .optional()
+    .default({}),
+  excludeQuestionIds: z.array(z.string().max(128)).max(5000).optional().default([]),
+});
+
+export const missionProgressUpdateSchema = z.object({
+  missionId: missionIdSchema,
+  title: z.string().trim().max(160).optional(),
+  filters: z.record(z.string(), z.unknown()).optional(),
+  answeredQuestionIds: z.array(z.string().max(128)).max(5000).optional().default([]),
+  seenQuestionIds: z.array(z.string().max(128)).max(5000).optional().default([]),
+});
+
+export const missionResetSchema = z.object({
+  missionId: missionIdSchema,
+});
+
+export const simuladoAnswerRecordSchema = z.object({
+  question_id: z.string().trim().min(1).max(128),
+  selected_option: z.string().trim().min(1).max(16),
+  is_correct: z.boolean(),
+  answered_at: z.string().max(64),
+  time_spent_ms: z.number().int().min(0).max(86400000).optional(),
+  discipline: z.string().max(120).optional(),
+  topic: z.string().max(160).optional(),
+});
+
+export const createSimuladoSessionSchema = z.object({
+  examId: z.string().trim().min(1).max(128),
+  title: z.string().trim().min(1).max(180),
+  questionIds: z.array(z.string().trim().min(1).max(128)).min(1).max(300),
+  durationSeconds: z.number().int().min(0).max(43200).optional().default(0),
+  config: z.record(z.string(), z.unknown()).optional().default({}),
+  forceRestart: z.boolean().optional().default(false),
+});
+
+export const updateSimuladoSessionSchema = z.object({
+  currentIndex: z.number().int().min(0).max(300).optional(),
+  answers: z.record(z.string(), simuladoAnswerRecordSchema).optional(),
+  elapsedSeconds: z.number().int().min(0).max(43200).optional(),
+  remainingSeconds: z.number().int().min(0).max(43200).nullable().optional(),
+  status: z.enum(['in_progress', 'completed', 'abandoned']).optional(),
+  completedAt: z.string().max(64).nullable().optional(),
+});
 
 export const createCommentSchema = z.object({
   questionId: z.string().trim().min(1).max(128),

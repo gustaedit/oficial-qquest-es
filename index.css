@@ -15,12 +15,60 @@
   --color-police-800: #141820;
 }
 
+:root,
+html[data-theme="default"] {
+  --reading-bg: #E9ECEF;
+  --reading-surface: #FFFFFF;
+  --reading-surface-alt: #F1F5F9;
+  --reading-border: #CBD5E1;
+  --reading-text: #111827;
+  --reading-text-muted: #4B5563;
+}
+
+html.dark[data-theme="default"],
+html.dark:not([data-theme]) {
+  --reading-bg: #0A0A0A;
+  --reading-surface: rgba(255, 255, 255, 0.03);
+  --reading-surface-alt: #000000;
+  --reading-border: rgba(255, 255, 255, 0.1);
+  --reading-text: #FFFFFF;
+  --reading-text-muted: rgba(255, 255, 255, 0.55);
+}
+
+html[data-theme="blue"] {
+  --reading-bg: #EFF6FF;
+  --reading-surface: #F8FAFC;
+  --reading-surface-alt: #DBEAFE;
+  --reading-border: #BFDBFE;
+  --reading-text: #000000;
+  --reading-text-muted: #0F172A;
+}
+
+html[data-theme="white"] {
+  --reading-bg: #FFFFFF;
+  --reading-surface: #FFFFFF;
+  --reading-surface-alt: #F8FAFC;
+  --reading-border: #E2E8F0;
+  --reading-text: #000000;
+  --reading-text-muted: #1E293B;
+}
+
+html[data-theme="gray"] {
+  --reading-bg: #E5E7EB;
+  --reading-surface: #F9FAFB;
+  --reading-surface-alt: #F3F4F6;
+  --reading-border: #D1D5DB;
+  --reading-text: #000000;
+  --reading-text-muted: #111827;
+}
+
 body {
   font-family: 'Inter', sans-serif;
   -webkit-font-smoothing: antialiased;
-  transition: background-color 0.3s ease, color 0.3s ease;
+  transition: background-color 0.25s ease, color 0.25s ease;
   background-color: #E9ECEF;
   color: #1F2937;
+  overflow-x: hidden;
 }
 
 .dark body {
@@ -28,8 +76,221 @@ body {
   color: #FFFFFF;
 }
 
+html[data-theme="blue"] body,
+html[data-theme="white"] body,
+html[data-theme="gray"] body {
+  background-color: var(--reading-bg);
+  color: var(--reading-text);
+}
+
 h1, h2, h3, h4, .font-grotesk {
   font-family: 'Space Grotesk', sans-serif;
+}
+
+/* ── SHELL & TEMAS DE LEITURA ─────────────────────────────────────────────── */
+.reading-theme-menu {
+  background-color: #111111;
+  border-color: rgba(255, 255, 255, 0.14);
+  color: #FFFFFF;
+}
+
+.reading-theme-item:hover {
+  background-color: rgba(255, 255, 255, 0.08);
+}
+
+.reading-theme-item-active {
+  background-color: rgba(250, 204, 21, 0.16);
+  color: #FACC15;
+}
+
+.reading-muted {
+  color: var(--reading-text-muted);
+}
+
+/* Aplicado nos 3 temas claros de leitura (Azul Claro, Branco, Cinza) */
+html[data-theme="blue"] .reading-shell,
+html[data-theme="white"] .reading-shell,
+html[data-theme="gray"] .reading-shell {
+  background-color: var(--reading-bg);
+  color: var(--reading-text);
+}
+
+html[data-theme="blue"] .reading-header,
+html[data-theme="white"] .reading-header,
+html[data-theme="gray"] .reading-header,
+html[data-theme="blue"] .reading-sidebar,
+html[data-theme="white"] .reading-sidebar,
+html[data-theme="gray"] .reading-sidebar,
+html[data-theme="blue"] .reading-mobile-nav,
+html[data-theme="white"] .reading-mobile-nav,
+html[data-theme="gray"] .reading-mobile-nav {
+  background-color: var(--reading-surface-alt);
+  border-color: var(--reading-border);
+  color: #000000;
+}
+
+html[data-theme="blue"] .reading-card,
+html[data-theme="white"] .reading-card,
+html[data-theme="gray"] .reading-card {
+  background-color: var(--reading-surface) !important;
+  border-color: var(--reading-border) !important;
+  color: #000000 !important;
+}
+
+html[data-theme="blue"] .reading-theme-menu,
+html[data-theme="white"] .reading-theme-menu,
+html[data-theme="gray"] .reading-theme-menu {
+  background-color: var(--reading-surface);
+  border-color: var(--reading-border);
+  color: #000000;
+}
+
+html[data-theme="blue"] .reading-theme-trigger,
+html[data-theme="white"] .reading-theme-trigger,
+html[data-theme="gray"] .reading-theme-trigger {
+  background-color: var(--reading-surface);
+  border-color: var(--reading-border);
+  color: #000000;
+}
+
+html[data-theme="blue"] .reading-theme-item:hover,
+html[data-theme="white"] .reading-theme-item:hover,
+html[data-theme="gray"] .reading-theme-item:hover {
+  background-color: var(--reading-surface-alt);
+}
+
+html[data-theme="blue"] .reading-theme-item-active,
+html[data-theme="white"] .reading-theme-item-active,
+html[data-theme="gray"] .reading-theme-item-active {
+  background-color: var(--reading-surface-alt);
+  color: #000000;
+  box-shadow: inset 0 0 0 1.5px #000000;
+}
+
+/* Garante contraste máximo de texto preto nos temas claros sem alterar o modo Padrão */
+html[data-theme="blue"] .reading-shell :is(h1, h2, h3, h4, h5, p, span, label, li, button, a, strong, small),
+html[data-theme="white"] .reading-shell :is(h1, h2, h3, h4, h5, p, span, label, li, button, a, strong, small),
+html[data-theme="gray"] .reading-shell :is(h1, h2, h3, h4, h5, p, span, label, li, button, a, strong, small),
+html[data-theme="blue"] .reading-shell :is(.text-primary, .text-cyan-400, .text-amber-400, .text-emerald-400),
+html[data-theme="white"] .reading-shell :is(.text-primary, .text-cyan-400, .text-amber-400, .text-emerald-400),
+html[data-theme="gray"] .reading-shell :is(.text-primary, .text-cyan-400, .text-amber-400, .text-emerald-400) {
+  color: #000000;
+}
+
+/* Exceção para badges com fundo azul sólido (ex: contador de Bizus) */
+html[data-theme="blue"] .reading-shell .bg-blue-500,
+html[data-theme="white"] .reading-shell .bg-blue-500,
+html[data-theme="gray"] .reading-shell .bg-blue-500 {
+  color: #FFFFFF !important;
+}
+
+/* Superfícies translúcidas escuras adaptadas para os temas claros */
+html[data-theme="blue"] .reading-shell .glass-card,
+html[data-theme="white"] .reading-shell .glass-card,
+html[data-theme="gray"] .reading-shell .glass-card {
+  background: var(--reading-surface) !important;
+  border: 1px solid var(--reading-border) !important;
+  box-shadow: 0 4px 18px -6px rgba(15, 23, 42, 0.08);
+}
+
+/* Estado das alternativas nos temas claros */
+html[data-theme="blue"] .reading-option-default,
+html[data-theme="white"] .reading-option-default,
+html[data-theme="gray"] .reading-option-default {
+  background-color: var(--reading-surface) !important;
+  border-color: var(--reading-border) !important;
+  color: #000000 !important;
+}
+
+html[data-theme="blue"] .reading-option-default:hover,
+html[data-theme="white"] .reading-option-default:hover,
+html[data-theme="gray"] .reading-option-default:hover {
+  background-color: var(--reading-surface-alt) !important;
+}
+
+html[data-theme="blue"] .reading-option-selected {
+  background-color: #DBEAFE !important;
+  border-color: #0F172A !important;
+  color: #000000 !important;
+}
+
+html[data-theme="white"] .reading-option-selected {
+  background-color: #F1F5F9 !important;
+  border-color: #000000 !important;
+  color: #000000 !important;
+}
+
+html[data-theme="gray"] .reading-option-selected {
+  background-color: #E5E7EB !important;
+  border-color: #000000 !important;
+  color: #000000 !important;
+}
+
+html[data-theme="blue"] .reading-option-correct,
+html[data-theme="white"] .reading-option-correct,
+html[data-theme="gray"] .reading-option-correct {
+  background-color: #BBF7D0 !important;
+  border-color: #15803D !important;
+  color: #000000 !important;
+}
+
+html[data-theme="blue"] .reading-option-wrong,
+html[data-theme="white"] .reading-option-wrong,
+html[data-theme="gray"] .reading-option-wrong {
+  background-color: #FECACA !important;
+  border-color: #B91C1C !important;
+  color: #000000 !important;
+}
+
+html[data-theme="blue"] .reading-option-dimmed,
+html[data-theme="white"] .reading-option-dimmed,
+html[data-theme="gray"] .reading-option-dimmed {
+  background-color: var(--reading-surface) !important;
+  border-color: var(--reading-border) !important;
+  opacity: 0.6;
+  color: #000000 !important;
+}
+
+/* Badges e bordas de destaque nos temas claros */
+html[data-theme="blue"] .reading-badge,
+html[data-theme="white"] .reading-badge,
+html[data-theme="gray"] .reading-badge {
+  background-color: var(--reading-surface-alt) !important;
+  border-color: var(--reading-border) !important;
+  color: #000000 !important;
+}
+
+html[data-theme="blue"] .reading-shell input,
+html[data-theme="blue"] .reading-shell textarea,
+html[data-theme="blue"] .reading-shell select,
+html[data-theme="white"] .reading-shell input,
+html[data-theme="white"] .reading-shell textarea,
+html[data-theme="white"] .reading-shell select,
+html[data-theme="gray"] .reading-shell input,
+html[data-theme="gray"] .reading-shell textarea,
+html[data-theme="gray"] .reading-shell select {
+  background-color: #FFFFFF !important;
+  border-color: var(--reading-border) !important;
+  color: #000000 !important;
+}
+
+/* Conteúdo responsivo de enunciados (imagens, tabelas e quebra de linha) */
+.question-statement-text {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.question-statement-text img,
+.question-statement-text video,
+.question-statement-text svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.question-statement-text table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
 }
 
 .glass-card {
@@ -78,5 +339,12 @@ input, textarea, select {
 
 :focus-visible {
   outline: 2px solid #FACC15;
+  outline-offset: 2px;
+}
+
+html[data-theme="blue"] :focus-visible,
+html[data-theme="white"] :focus-visible,
+html[data-theme="gray"] :focus-visible {
+  outline: 2px solid #000000;
   outline-offset: 2px;
 }

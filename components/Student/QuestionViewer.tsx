@@ -24,19 +24,43 @@ interface QuestionViewerProps {
   onRefreshAI?: () => void;
   isGenerating?: boolean;
   onFinishSimulado?: () => void;
+  onFinishBatch?: () => void;
+  finishButtonLabel?: string;
+  missionId?: string;
+  sessionKey?: string;
+  initialIndex?: number;
+  initialAnswers?: Record<string, string>;
+  initialRevealedAnswers?: Record<string, { correctOptionId: string; comment: string }>;
+  onIndexChange?: (index: number, questionId: string) => void;
 }
 
 export const QuestionViewer: React.FC<QuestionViewerProps> = ({
-  questions, onAnswer, title, onRefreshAI, isGenerating, onFinishSimulado
+  questions,
+  onAnswer,
+  title,
+  onRefreshAI,
+  isGenerating,
+  onFinishSimulado,
+  onFinishBatch,
+  finishButtonLabel,
+  missionId,
+  sessionKey,
+  initialIndex = 0,
+  initialAnswers,
+  initialRevealedAnswers,
+  onIndexChange,
 }) => {
-  const [currentIndex, setCurrentIndex] = useState(0);
+  const [currentIndex, setCurrentIndex] = useState(() =>
+    Math.min(Math.max(0, initialIndex), Math.max(0, questions.length - 1))
+  );
   const [selectedOptionId, setSelectedOptionId] = useState<string | null>(null);
   const [showSolution, setShowSolution] = useState(false);
-  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [answers, setAnswers] = useState<Record<string, string>>(() => initialAnswers || {});
   const [cutOptions, setCutOptions] = useState<Set<string>>(new Set());
   const [seconds, setSeconds] = useState(0);
   const startTimeRef = useRef<number>(Date.now());
   const timerIntervalRef = useRef<number | null>(null);
+  const lastSessionKeyRef = useRef<string | undefined>(sessionKey);
 
   const [comments, setComments] = useState<Comment[]>([]);
   const [newComment, setNewComment] = useState('');
@@ -47,10 +71,27 @@ export const QuestionViewer: React.FC<QuestionViewerProps> = ({
 
   const [revealedAnswers, setRevealedAnswers] = useState<
     Record<string, { correctOptionId: string; comment: string }>
-  >({});
+  >(() => initialRevealedAnswers || {});
   const [submittingAnswer, setSubmittingAnswer] = useState(false);
   const [answerError, setAnswerError] = useState('');
   const [commentError, setCommentError] = useState('');
+
+  useEffect(() => {
+    if (sessionKey !== lastSessionKeyRef.current) {
+      lastSessionKeyRef.current = sessionKey;
+      const clampedIdx = Math.min(Math.max(0, initialIndex), Math.max(0, questions.length - 1));
+      setCurrentIndex(clampedIdx);
+      setAnswers(initialAnswers || {});
+      setRevealedAnswers(initialRevealedAnswers || {});
+      setSelectedOptionId(null);
+      setShowSolution(false);
+      setShowComments(false);
+      setCutOptions(new Set());
+      setComments([]);
+      setNewComment('');
+      setAnswerError('');
+    }
+  }, [sessionKey, initialIndex, initialAnswers, initialRevealedAnswers, questions.length]);
 
   const currentQuestion = questions[currentIndex]
     ? (() => {
@@ -99,6 +140,12 @@ export const QuestionViewer: React.FC<QuestionViewerProps> = ({
   useEffect(() => {
     if (showComments && currentQuestion) loadComments();
   }, [showComments, currentQuestion?.id]);
+
+  useEffect(() => {
+    if (currentQuestion?.id && onIndexChange) {
+      onIndexChange(currentIndex, currentQuestion.id);
+    }
+  }, [currentIndex, currentQuestion?.id]);
 
   const loadComments = async () => {
     if (!currentQuestion) return;
@@ -205,6 +252,7 @@ export const QuestionViewer: React.FC<QuestionViewerProps> = ({
     const parsed = submitAnswerSchema.safeParse({
       questionId: currentQuestion.id,
       selectedOptionId,
+      ...(missionId ? { missionId } : {}),
     });
     if (!parsed.success) {
       setAnswerError('Alternativa selecionada inválida.');
@@ -338,73 +386,74 @@ export const QuestionViewer: React.FC<QuestionViewerProps> = ({
   const themeBorder= currentQuestion.isAI ? 'border-cyan-500' : 'border-primary';
 
   return (
-    <div className="max-w-4xl mx-auto py-2 animate-in fade-in duration-500">
+    <div className="w-full max-w-4xl mx-auto py-1 md:py-2 overflow-x-hidden animate-in fade-in duration-500">
       
       {/* HEADER HUD */}
-      <div className="flex flex-col md:flex-row items-center justify-between gap-4 mb-8 px-6 py-5 bg-white/40 dark:bg-white/[0.02] border border-gray-300 dark:border-white/10 rounded-[2.5rem] backdrop-blur-sm">
-        <div className="flex flex-wrap items-center justify-center md:justify-start gap-3">
-          <span className={`${themeBg} ${themeColor} px-4 py-1.5 rounded-full text-[10px] font-black uppercase tracking-widest border border-current/20`}>{currentQuestion.board}</span>
-          <span className="text-gray-900 dark:text-white/80 font-black uppercase tracking-tighter text-xs">{currentQuestion.institution} • {currentQuestion.year}</span>
+      <div className="reading-card flex flex-wrap items-center justify-between gap-2 md:gap-4 mb-3 md:mb-6 px-3 py-2.5 md:px-6 md:py-5 bg-white/40 dark:bg-white/[0.02] border border-gray-300 dark:border-white/10 rounded-2xl md:rounded-[2.5rem] backdrop-blur-sm">
+        <div className="flex flex-wrap items-center gap-2 md:gap-3 min-w-0">
+          <span className={`reading-badge ${themeBg} ${themeColor} px-2.5 py-1 md:px-4 md:py-1.5 rounded-full text-[10px] font-black uppercase tracking-wider md:tracking-widest border border-current/20`}>{currentQuestion.board}</span>
+          <span className="text-gray-900 dark:text-white/80 font-black uppercase tracking-tighter text-[11px] md:text-xs truncate">{currentQuestion.institution} • {currentQuestion.year}</span>
         </div>
         
-        <div className="flex items-center gap-4">
-          <div className={`flex items-center gap-2 px-4 py-2 rounded-2xl border ${hasAnswered ? 'border-gray-400 text-gray-400' : `${themeBorder} ${themeColor}`} transition-all`}>
-            <Clock className={`w-4 h-4 ${!hasAnswered && 'animate-pulse'}`} />
-            <span className="text-sm font-black font-mono">{formatTime(seconds)}</span>
+        <div className="flex items-center gap-3 md:gap-4 ml-auto">
+          <div className={`reading-badge flex items-center gap-1.5 px-2.5 py-1 md:px-4 md:py-2 rounded-xl md:rounded-2xl border ${hasAnswered ? 'border-gray-400 text-gray-500 dark:text-gray-400' : `${themeBorder} ${themeColor}`} transition-all`}>
+            <Clock className={`w-3.5 h-3.5 md:w-4 md:h-4 ${!hasAnswered && 'animate-pulse'}`} />
+            <span className="text-xs md:text-sm font-black font-mono">{formatTime(seconds)}</span>
           </div>
-          <div className="flex flex-col items-center">
-            <span className="text-[8px] font-black uppercase text-gray-500 dark:text-white/20 tracking-widest mb-1">Questão</span>
-            <span className="text-sm font-black text-gray-900 dark:text-white">{currentIndex + 1} de {questions.length}</span>
+          <div className="flex items-center md:flex-col gap-1.5 md:gap-0">
+            <span className="reading-muted text-[8px] font-black uppercase text-gray-500 dark:text-white/30 tracking-widest hidden md:inline mb-1">Questão</span>
+            <span className="text-xs md:text-sm font-black text-gray-900 dark:text-white whitespace-nowrap">{currentIndex + 1}/{questions.length}</span>
           </div>
         </div>
       </div>
 
-      <div className="h-1 w-full bg-gray-200 dark:bg-white/5 rounded-full mb-8 overflow-hidden">
+      <div className="h-1 w-full bg-gray-200 dark:bg-white/5 rounded-full mb-4 md:mb-8 overflow-hidden">
         <div className={`h-full ${currentQuestion.isAI ? 'bg-cyan-500' : 'bg-primary'} transition-all duration-500`} style={{ width: `${((currentIndex + 1) / questions.length) * 100}%` }} />
       </div>
 
       {/* QUESTION CARD */}
-      <div className="relative mb-10 group">
-        <div className={`p-10 md:p-14 bg-white dark:bg-black/40 border-l-[10px] ${themeBorder} border-y border-r border-gray-300 dark:border-white/10 rounded-[3rem] shadow-2xl relative overflow-hidden transition-all duration-500`}>
-          <div className="relative z-10">
-            <h4 className={`text-[10px] font-black uppercase tracking-[0.5em] text-gray-400 dark:text-white/20 mb-8 flex items-center gap-3`}><Target className={`w-4 h-4 ${themeColor}`} /> Enunciado</h4>
-            <p className="text-xl md:text-2xl leading-relaxed font-bold text-gray-900 dark:text-white/90 tracking-tight mb-12 select-text">{currentQuestion.text}</p>
+      <div className="relative mb-5 md:mb-10 group">
+        <div className={`reading-card p-3.5 sm:p-5 md:p-12 bg-white dark:bg-black/40 border-l-4 md:border-l-[10px] ${themeBorder} border-y border-r border-gray-300 dark:border-white/10 rounded-2xl md:rounded-[3rem] shadow-lg md:shadow-2xl relative overflow-hidden transition-all duration-300`}>
+          <div className="relative z-10 min-w-0">
+            <h4 className="reading-muted text-[10px] font-black uppercase tracking-[0.3em] md:tracking-[0.5em] text-gray-500 dark:text-white/30 mb-3 md:mb-6 flex items-center gap-2 md:gap-3">
+              <Target className={`w-3.5 h-3.5 md:w-4 md:h-4 ${themeColor}`} /> Enunciado
+            </h4>
+            <p className="question-statement-text text-[15px] sm:text-base md:text-xl leading-relaxed font-semibold md:font-bold text-gray-900 dark:text-white/90 tracking-tight mb-5 md:mb-10 select-text">
+              {currentQuestion.text}
+            </p>
             
-            <div className="grid grid-cols-1 gap-4">
+            <div className="grid grid-cols-1 gap-2.5 md:gap-4">
               {currentQuestion.options.map((opt, idx) => {
-    // Lógica de seleção efetiva (usa o que está salvo se houver)
     const effectiveSelectionId = currentAnswer || selectedOptionId;
-    
-    // Normalização preventiva para evitar quebra de maiúsculas/minúsculas
     const isSelected = effectiveSelectionId?.toLowerCase() === opt.id.toLowerCase();
     const isCorrect  = opt.id.toLowerCase() === currentQuestion.correctOptionId.toLowerCase();
     const isCut      = cutOptions.has(opt.id);
 
-    let btnStyle = 'bg-gray-200/50 dark:bg-white/[0.03] border-gray-300 dark:border-white/5 hover:bg-gray-300 dark:hover:bg-white/[0.08] text-gray-800 dark:text-white/60';
+    let btnStyle = 'reading-option-default bg-gray-200/50 dark:bg-white/[0.03] border-gray-300 dark:border-white/5 hover:bg-gray-300 dark:hover:bg-white/[0.08] text-gray-900 dark:text-white/80';
 
     if (isCut && !hasAnswered) { 
-      btnStyle = 'bg-transparent border-gray-200 dark:border-white/[0.04] opacity-40 text-gray-400 dark:text-white/20'; 
+      btnStyle = 'reading-option-dimmed bg-transparent border-gray-200 dark:border-white/[0.04] opacity-40 text-gray-500 dark:text-white/25'; 
     } else if (hasAnswered) {
-      // Se for a alternativa correta da questão, aplica o verde tático independente de o usuário ter acertado ou errado
-      if (isCorrect)       btnStyle = 'bg-emerald-500 text-black border-emerald-500 shadow-[0_10px_30px_rgba(16,185,129,0.3)] scale-[1.02] z-20';
-      else if (isSelected) btnStyle = 'bg-red-500 text-black border-red-500 shadow-[0_10px_30px_rgba(239,68,68,0.3)]';
-      else                 btnStyle = 'bg-transparent border-gray-300 dark:border-white/5 opacity-30 grayscale pointer-events-none';
+      if (isCorrect)       btnStyle = 'reading-option-correct bg-emerald-500 text-black border-emerald-500 shadow-[0_10px_30px_rgba(16,185,129,0.25)] md:scale-[1.01] z-20';
+      else if (isSelected) btnStyle = 'reading-option-wrong bg-red-500 text-black border-red-500 shadow-[0_10px_30px_rgba(239,68,68,0.25)]';
+      else                 btnStyle = 'reading-option-dimmed bg-transparent border-gray-300 dark:border-white/5 opacity-35 pointer-events-none';
     } else if (isSelected) { 
-      btnStyle = 'bg-black dark:bg-white text-white dark:text-black border-transparent shadow-xl scale-[1.02] z-10'; 
+      btnStyle = 'reading-option-selected bg-black dark:bg-white text-white dark:text-black border-transparent shadow-xl md:scale-[1.01] z-10'; 
     }
                 return (
                   <div key={opt.id} className="relative group/opt">
                     <button
+                      type="button"
                       disabled={hasAnswered || isCut}
                       onClick={() => { if (!hasAnswered && !isCut) setSelectedOptionId(opt.id); }}
-                      className={`w-full flex items-start gap-6 p-6 pr-14 border-2 rounded-3xl text-left transition-all duration-300 font-bold text-lg ${btnStyle}`}
+                      className={`w-full flex items-start gap-3 md:gap-5 p-3 sm:p-4 md:p-5 pr-11 md:pr-14 border-2 rounded-2xl md:rounded-3xl text-left transition-all duration-200 text-[15px] md:text-lg leading-relaxed font-medium md:font-bold min-h-[52px] cursor-pointer ${btnStyle}`}
                     >
-                      <span className={`flex-none w-10 h-10 flex items-center justify-center text-sm font-black rounded-2xl border-2 transition-all ${
-                        isSelected || (hasAnswered && isCorrect) ? 'border-transparent bg-black/20 text-current' : isCut ? 'border-gray-200 dark:border-white/5 text-gray-300 dark:text-white/10' : 'border-gray-400 dark:border-white/10'
+                      <span className={`flex-none w-8 h-8 md:w-10 md:h-10 flex items-center justify-center text-xs md:text-sm font-black rounded-xl md:rounded-2xl border-2 transition-all mt-0.5 ${
+                        isSelected || (hasAnswered && isCorrect) ? 'border-current/30 bg-black/15 text-current' : isCut ? 'border-gray-300 dark:border-white/5 opacity-50' : 'border-current/25'
                       }`}>{String.fromCharCode(65 + idx)}</span>
-                      <span className={`flex-1 pt-1.5 leading-snug ${isCut && !hasAnswered ? 'line-through' : ''}`}>{opt.text}</span>
-                      {hasAnswered && isCorrect   && <Check className="w-6 h-6 mt-1 shrink-0" />}
-                      {hasAnswered && isSelected  && !isCorrect && <X className="w-6 h-6 mt-1 shrink-0" />}
+                      <span className={`flex-1 min-w-0 break-words pt-0.5 md:pt-1 leading-relaxed ${isCut && !hasAnswered ? 'line-through' : ''}`}>{opt.text}</span>
+                      {hasAnswered && isCorrect   && <Check className="w-5 h-5 md:w-6 md:h-6 mt-1 shrink-0" />}
+                      {hasAnswered && isSelected  && !isCorrect && <X className="w-5 h-5 md:w-6 md:h-6 mt-1 shrink-0" />}
                     </button>
                     {!hasAnswered && (
                       <button
@@ -419,8 +468,8 @@ export const QuestionViewer: React.FC<QuestionViewerProps> = ({
                           });
                           if (selectedOptionId === opt.id) setSelectedOptionId(null);
                         }}
-                        className={`absolute right-3 top-1/2 -translate-y-1/2 w-9 h-9 flex items-center justify-center rounded-xl transition-all duration-200 ${isCut ? 'bg-amber-400/20 text-amber-500 opacity-100' : 'opacity-0 group-hover/opt:opacity-70 bg-gray-200/80 dark:bg-white/10'}`}
-                      ><Scissors className="w-4 h-4" /></button>
+                        className={`absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 md:w-9 md:h-9 flex items-center justify-center rounded-xl transition-all duration-200 cursor-pointer ${isCut ? 'bg-amber-400/25 text-amber-600 dark:text-amber-400 opacity-100' : 'opacity-65 md:opacity-0 md:group-hover/opt:opacity-80 bg-gray-200/80 dark:bg-white/10'}`}
+                      ><Scissors className="w-3.5 h-3.5 md:w-4 md:h-4" /></button>
                     )}
                   </div>
                 );
@@ -431,14 +480,15 @@ export const QuestionViewer: React.FC<QuestionViewerProps> = ({
       </div>
 
       {/* NAVEGAÇÃO E CONTROLES */}
-      <div className="flex flex-col sm:flex-row items-center gap-4">
+      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 md:gap-4">
         {/* Botão Anterior */}
         <button 
+          type="button"
           onClick={prevQuestion} 
           disabled={currentIndex === 0}
-          className="w-full sm:w-auto px-8 py-6 border-2 border-gray-300 dark:border-white/10 text-gray-600 dark:text-white/40 font-black uppercase tracking-widest text-[10px] rounded-[2rem] flex items-center justify-center gap-3 hover:border-primary hover:text-primary transition-all active:scale-95 disabled:opacity-20 disabled:pointer-events-none"
+          className="reading-card w-full sm:w-auto px-5 md:px-8 py-3.5 md:py-6 border-2 border-gray-300 dark:border-white/10 text-gray-700 dark:text-white/60 font-black uppercase tracking-widest text-[10px] rounded-2xl md:rounded-[2rem] flex items-center justify-center gap-2 md:gap-3 hover:border-primary hover:text-primary transition-all active:scale-95 disabled:opacity-25 disabled:pointer-events-none cursor-pointer"
         >
-          <ChevronLeft className="w-5 h-5" /> Anterior
+          <ChevronLeft className="w-4 h-4 md:w-5 md:h-5" /> Anterior
         </button>
 
         {!hasAnswered ? (
@@ -446,68 +496,70 @@ export const QuestionViewer: React.FC<QuestionViewerProps> = ({
             type="button"
             onClick={handleConfirm} 
             disabled={!selectedOptionId || submittingAnswer} 
-            className={`flex-1 w-full py-8 ${currentQuestion?.isAI ? 'bg-cyan-500 shadow-cyan-500/20' : 'bg-primary shadow-primary/20'} text-black font-black uppercase tracking-[0.4em] text-sm rounded-[2.5rem] shadow-2xl hover:scale-[1.02] transition-all disabled:opacity-20 flex items-center justify-center gap-4 active:scale-95`}
+            className={`flex-1 w-full py-4 md:py-7 ${currentQuestion?.isAI ? 'bg-cyan-500 shadow-cyan-500/20' : 'bg-primary shadow-primary/20'} text-black font-black uppercase tracking-[0.25em] md:tracking-[0.4em] text-xs md:text-sm rounded-2xl md:rounded-[2.5rem] shadow-xl hover:brightness-105 transition-all disabled:opacity-25 flex items-center justify-center gap-3 active:scale-95 cursor-pointer`}
           >
-            {submittingAnswer ? <Loader2 className="w-6 h-6 animate-spin" /> : <>CONFIRMAR <ArrowRight className="w-6 h-6" /></>}
+            {submittingAnswer ? <Loader2 className="w-5 h-5 md:w-6 md:h-6 animate-spin" /> : <>CONFIRMAR <ArrowRight className="w-5 h-5 md:w-6 md:h-6" /></>}
           </button>
         ) : (
-          <div className="flex-1 w-full flex flex-col sm:flex-row gap-4">
+          <div className="flex-1 w-full flex flex-col sm:flex-row gap-2.5 md:gap-4">
             <button 
               type="button"
               aria-expanded={showSolution}
               onClick={() => { setShowSolution(s => !s); setShowComments(false); }} 
-              className="flex-1 px-8 py-6 border-2 border-gray-900 dark:border-white/10 font-black uppercase tracking-widest text-[10px] rounded-[2rem] flex items-center justify-center gap-3 hover:bg-white dark:hover:bg-white/5 transition-all text-gray-900 dark:text-white"
+              className="reading-card flex-1 px-5 md:px-8 py-3.5 md:py-6 border-2 border-gray-900 dark:border-white/10 font-black uppercase tracking-widest text-[10px] rounded-2xl md:rounded-[2rem] flex items-center justify-center gap-2 md:gap-3 hover:bg-white dark:hover:bg-white/5 transition-all text-gray-900 dark:text-white cursor-pointer"
             >
-              <BookOpen className="w-5 h-5" /> {showSolution ? 'Fechar' : 'Fundamentação'}
+              <BookOpen className="w-4 h-4 md:w-5 md:h-5" /> {showSolution ? 'Fechar' : 'Fundamentação'}
             </button>
             <button 
               type="button"
               aria-expanded={showComments}
               onClick={() => { setShowComments(s => !s); setShowSolution(false); }} 
-              className="flex-1 px-8 py-6 border-2 border-blue-500/40 text-blue-600 dark:text-blue-400 font-black uppercase tracking-widest text-[10px] rounded-[2rem] flex items-center justify-center gap-3 hover:bg-blue-500/5 transition-all"
+              className="reading-card flex-1 px-5 md:px-8 py-3.5 md:py-6 border-2 border-blue-500/40 text-blue-600 dark:text-blue-400 font-black uppercase tracking-widest text-[10px] rounded-2xl md:rounded-[2rem] flex items-center justify-center gap-2 md:gap-3 hover:bg-blue-500/5 transition-all cursor-pointer"
             >
-              <MessageSquare className="w-5 h-5" /> Bizus {comments.length > 0 && <span className="bg-blue-500 text-white text-[9px] rounded-full px-2 py-0.5 ml-1">{comments.length}</span>}
+              <MessageSquare className="w-4 h-4 md:w-5 md:h-5" /> Bizus {comments.length > 0 && <span className="bg-blue-500 text-white text-[9px] rounded-full px-2 py-0.5 ml-1">{comments.length}</span>}
             </button>
           </div>
         )}
 
-      
-        {/* Botão Próxima / Finalizar Simulado */}
-<button 
-  type="button"
-  onClick={() => {
-    if (currentIndex === questions.length - 1) {
-      if (onFinishSimulado) onFinishSimulado();
-    } else {
-      nextQuestion();
-    }
-  }} 
-  disabled={!hasAnswered && currentIndex === questions.length - 1 && !currentQuestion?.isAI}
-  className={`w-full sm:w-auto px-8 py-6 ${hasAnswered ? 'bg-primary text-black' : 'border-2 border-gray-300 dark:border-white/10 text-gray-600 dark:text-white/40'} font-black uppercase tracking-widest text-[10px] rounded-[2rem] flex items-center justify-center gap-3 transition-all active:scale-95 disabled:opacity-20`}
->
-  {currentIndex === questions.length - 1 ? 'Finalizar Simulado' : 'Próxima'} <ChevronRight className="w-5 h-5" />
-</button>
+        {/* Botão Próxima / Finalizar Simulado / Concluir Lote */}
+        <button 
+          type="button"
+          onClick={() => {
+            if (currentIndex === questions.length - 1) {
+              if (onFinishSimulado) onFinishSimulado();
+              else if (onFinishBatch) onFinishBatch();
+            } else {
+              nextQuestion();
+            }
+          }} 
+          disabled={!hasAnswered && currentIndex === questions.length - 1 && !currentQuestion?.isAI}
+          className={`w-full sm:w-auto px-5 md:px-8 py-3.5 md:py-6 ${hasAnswered ? 'bg-primary text-black' : 'reading-card border-2 border-gray-300 dark:border-white/10 text-gray-600 dark:text-white/40'} font-black uppercase tracking-widest text-[10px] rounded-2xl md:rounded-[2rem] flex items-center justify-center gap-2 md:gap-3 transition-all active:scale-95 disabled:opacity-25 cursor-pointer`}
+        >
+          {currentIndex === questions.length - 1
+            ? (onFinishSimulado ? 'Finalizar Simulado' : (finishButtonLabel || 'Concluir Lote'))
+            : 'Próxima'} <ChevronRight className="w-4 h-4 md:w-5 md:h-5" />
+        </button>
       </div>
 
       {answerError && (
-        <div role="alert" className="mt-4 p-4 rounded-2xl bg-red-500/10 border border-red-500/30 text-red-500 text-xs font-bold text-center">
+        <div role="alert" className="mt-4 p-4 rounded-2xl bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-400 text-xs font-bold text-center">
           {answerError}
         </div>
       )}
 
       {hasAnswered && showSolution && (
-        <section aria-label="Fundamentação do gabarito" className="mt-8 p-8 bg-white dark:bg-white/[0.03] border border-gray-300 dark:border-white/10 rounded-[2.5rem] space-y-3 animate-in fade-in duration-300">
+        <section aria-label="Fundamentação do gabarito" className="reading-card mt-5 md:mt-8 p-4 sm:p-6 md:p-8 bg-white dark:bg-white/[0.03] border border-gray-300 dark:border-white/10 rounded-2xl md:rounded-[2.5rem] space-y-3 animate-in fade-in duration-300">
           <div className="flex items-center gap-2 text-primary text-xs font-black uppercase tracking-widest">
             <BookOpen className="w-4 h-4" /> Fundamentação Oficial — Gabarito {currentQuestion.correctOptionId.toUpperCase()}
           </div>
-          <p className="text-sm leading-relaxed text-gray-700 dark:text-neutral-300 whitespace-pre-line">
+          <p className="question-statement-text text-[15px] md:text-base leading-relaxed text-gray-800 dark:text-neutral-300 whitespace-pre-line">
             {currentQuestion.comment || 'Sem comentário cadastrado para esta questão.'}
           </p>
         </section>
       )}
 
       {hasAnswered && showComments && (
-        <section aria-label="Comentários dos alunos" className="mt-8 p-8 bg-white dark:bg-white/[0.03] border border-gray-300 dark:border-white/10 rounded-[2.5rem] space-y-6 animate-in fade-in duration-300">
+        <section aria-label="Comentários dos alunos" className="reading-card mt-5 md:mt-8 p-4 sm:p-6 md:p-8 bg-white dark:bg-white/[0.03] border border-gray-300 dark:border-white/10 rounded-2xl md:rounded-[2.5rem] space-y-5 animate-in fade-in duration-300">
           <form onSubmit={submitComment} className="flex flex-col sm:flex-row gap-3">
             <label htmlFor="question-comment-input" className="sr-only">Adicionar comentário ou bizu</label>
             <input
@@ -529,7 +581,7 @@ export const QuestionViewer: React.FC<QuestionViewerProps> = ({
           </form>
 
           {commentError && (
-            <p role="alert" className="text-xs font-bold text-red-500">{commentError}</p>
+            <p role="alert" className="text-xs font-bold text-red-600 dark:text-red-400">{commentError}</p>
           )}
 
           {loadingComments ? (
@@ -537,19 +589,19 @@ export const QuestionViewer: React.FC<QuestionViewerProps> = ({
               <Loader2 className="w-6 h-6 animate-spin text-primary" />
             </div>
           ) : comments.length === 0 ? (
-            <p className="text-xs text-gray-500 dark:text-neutral-400 text-center py-4">
+            <p className="reading-muted text-xs text-gray-600 dark:text-neutral-400 text-center py-4">
               Nenhum bizu registrado ainda para esta questão.
             </p>
           ) : (
             <ul className="space-y-3">
               {comments.map((c) => (
-                <li key={c.id} className="p-4 rounded-2xl bg-gray-100/70 dark:bg-black/30 border border-gray-200 dark:border-white/5 flex items-start justify-between gap-4">
+                <li key={c.id} className="reading-card p-3.5 md:p-4 rounded-2xl bg-gray-100/70 dark:bg-black/30 border border-gray-200 dark:border-white/5 flex items-start justify-between gap-3">
                   <div className="space-y-1 min-w-0">
-                    <div className="flex items-center gap-2 text-[10px] font-black uppercase text-gray-500 dark:text-neutral-400">
+                    <div className="reading-muted flex items-center gap-2 text-[10px] font-black uppercase text-gray-600 dark:text-neutral-400">
                       <User className="w-3 h-3 text-primary" />
                       <span className="truncate">{c.userEmail.split('@')[0]}</span>
                     </div>
-                    <p className="text-sm text-gray-800 dark:text-neutral-200 break-words">{c.text}</p>
+                    <p className="text-sm text-gray-900 dark:text-neutral-200 break-words">{c.text}</p>
                   </div>
                   <button
                     type="button"
@@ -557,8 +609,8 @@ export const QuestionViewer: React.FC<QuestionViewerProps> = ({
                     onClick={() => likeComment(c.id)}
                     className={`shrink-0 px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
                       likedIds.has(c.id)
-                        ? 'border-primary bg-primary/10 text-primary'
-                        : 'border-gray-300 dark:border-white/10 text-gray-500 dark:text-neutral-400 hover:border-primary'
+                        ? 'border-primary bg-primary/15 text-primary'
+                        : 'border-gray-300 dark:border-white/10 text-gray-700 dark:text-neutral-400 hover:border-primary'
                     }`}
                   >
                     <ThumbsUp className="w-3.5 h-3.5" /> {c.likes}

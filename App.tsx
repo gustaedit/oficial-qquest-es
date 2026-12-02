@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { Layout } from './components/Layout';
 import { useStorage } from './store';
 import { Auth } from './components/Admin/Auth';
@@ -15,17 +15,42 @@ import { CustomTraining } from './components/Student/CustomTraining';
 import { UserProfile } from './components/Student/UserProfile';
 import { SimuladosPage } from './components/Student/SimuladosPage';
 import { supabase } from './lib/supabase';
-import { UserAttempt, Question } from './types';
-import { Loader2, History, Clock, Target, Award, BarChart3, ChevronLeft } from 'lucide-react';
-
-const shuffleArray = (array: any[]) => {
-  const newArray = [...array];
-  for (let i = newArray.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [newArray[i], newArray[j]] = [newArray[j], newArray[i]];
-  }
-  return newArray;
-};
+import { syncRouteSeo, type SeoRouteKey } from './lib/seo';
+import {
+  UserAttempt,
+  Question,
+  SimuladoSession,
+  SimuladoAnswerRecord,
+} from './types';
+import {
+  MissionFilters,
+  buildMissionId,
+  buildMissionTitle,
+  clearLocalMissionProgress,
+  clearLocalSimuladoSession,
+  filterQuestionsByCriteria,
+  getLocalMissionProgress,
+  getLocalSimuladoSession,
+  getOpenSimuladoExamId,
+  patchSimuladoSessionRemote,
+  saveLocalMissionProgress,
+  saveLocalSimuladoSession,
+  setOpenSimuladoExamId,
+  shuffleQuestions,
+} from './lib/studyProgress';
+import {
+  Loader2,
+  History,
+  Clock,
+  Target,
+  Award,
+  BarChart3,
+  RotateCcw,
+  CheckCircle2,
+  PauseCircle,
+  Play,
+  ArrowLeft,
+} from 'lucide-react';
 
 type PublicView = 'landing' | 'login' | 'forgot-password' | 'reset-password' | 'privacy' | 'terms';
 
@@ -77,17 +102,56 @@ const App: React.FC = () => {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
+  useEffect(() => {
+    let routeKey: SeoRouteKey = publicView;
+    if (publicView !== 'privacy' && publicView !== 'terms' && publicView !== 'reset-password') {
+      if (session) {
+        routeKey = isPaid ? 'student-area' : 'payment-gate';
+      }
+    }
+    syncRouteSeo(routeKey);
+  }, [publicView, session, isPaid]);
+
   const { db, loading, connectionStatus, addAttempt } = useStorage(Boolean(session?.user && isPaid));
 
   const [currentPage, setCurrentPage] = useState<string>('free-study');
   const [activePackageId, setActivePackageId] = useState<string | null>(null);
-  const [selectedFilters, setSelectedFilters] = useState<any>(null);
   const [showCustomConfig, setShowCustomConfig] = useState(false);
   const [savedScenarios, setSavedScenarios] = useState<any[]>([]);
-  
-  const [currentSimuladoAnswers, setCurrentSimuladoAnswers] = useState<UserAttempt[]>([]);
+
+  // ── ESTADO DA MISSÃO SEM REPETIÇÃO ───────────────────────────────────────
+  const [activeMission, setActiveMission] = useState<{
+    missionId: string;
+    title: string;
+    filters: MissionFilters;
+    questions: Question[];
+    totalMatching: number;
+    completedCount: number;
+    remainingCount: number;
+    exhausted: boolean;
+    batchCompleted: boolean;
+    sessionCounter: number;
+  } | null>(null);
+  const [missionLoading, setMissionLoading] = useState(false);
+  const missionAnsweredRef = useRef<Set<string>>(new Set());
+  const missionSeenRef = useRef<Set<string>>(new Set());
+
+  // ── ESTADO DO SIMULADO COM RETOMADA PERSISTENTE ──────────────────────────
+  const [activeSimulado, setActiveSimulado] = useState<{
+    session: SimuladoSession;
+    questions: Question[];
+    initialAnswers: Record<string, string>;
+    revealedAnswers: Record<string, { correctOptionId: string; comment: string }>;
+    viewerKey: string;
+  } | null>(null);
+  const [simuladoLoading, setSimuladoLoading] = useState(false);
+  const [inProgressSimulados, setInProgressSimulados] = useState<SimuladoSession[]>([]);
   const [simuladoResult, setSimuladoResult] = useState<any | null>(null);
-  const [simuladoStartTime, setSimuladoStartTime] = useState<number>(0);
+  const autoResumedUserRef = useRef<string | null>(null);
+  const simuladoTimerRef = useRef<{ elapsedSeconds: number; remainingSeconds: number | null }>({
+    elapsedSeconds: 0,
+    remainingSeconds: null,
+  });
 
   const userAttempts = useMemo(() => {
     const currentUserId = session?.user?.id;
@@ -212,13 +276,47 @@ const App: React.FC = () => {
     };
   }, []);
 
-  useEffect(() => {
-    if (activePackageId) {
-      setSimuladoStartTime(Date.now());
-      setSimuladoResult(null);
-      setCurrentSimuladoAnswers([]);
+  // ── SINCRONIZAÇÃO DE SESSÕES DE SIMULADO EM ANDAMENTO ────────────────────
+  const refreshInProgressSimulados = useCallback(async () => {
+    const userId = session?.user?.id;
+    const token = session?.access_token;
+    if (!userId || !isPaid) return;
+
+    const merged = new Map<string, SimuladoSession>();
+    const localTeste = getLocalSimuladoSession(userId, 'simulado_teste_info');
+    if (localTeste) merged.set(localTeste.exam_id, localTeste);
+
+    if (token && token !== 'mock-token') {
+      try {
+        const res = await fetch('/api/simulado-sessions?status=in_progress', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (res.ok) {
+          const payload = await res.json();
+          const list: SimuladoSession[] = Array.isArray(payload.sessions) ? payload.sessions : [];
+          for (const s of list) {
+            const localCopy = getLocalSimuladoSession(userId, s.exam_id);
+            const serverUpdated = new Date(s.updated_at || 0).getTime();
+            const localUpdated = localCopy ? new Date(localCopy.updated_at || 0).getTime() : 0;
+            if (localCopy && localUpdated > serverUpdated) {
+              merged.set(s.exam_id, localCopy);
+            } else {
+              merged.set(s.exam_id, s);
+              saveLocalSimuladoSession(userId, s);
+            }
+          }
+        }
+      } catch {
+        // usa fallback local já carregado
+      }
     }
-  }, [activePackageId]);
+
+    setInProgressSimulados(Array.from(merged.values()));
+  }, [session?.user?.id, session?.access_token, isPaid]);
+
+  useEffect(() => {
+    refreshInProgressSimulados();
+  }, [refreshInProgressSimulados, currentPage]);
 
   useEffect(() => {
     if (!session?.user?.id || !isPaid) return;
@@ -240,98 +338,576 @@ const App: React.FC = () => {
     fetchScenarios();
   }, [session, isPaid, currentPage, showCustomConfig]);
 
-  const displayedQuestions = useMemo(() => {
-    if (activePackageId === 'simulado_teste_info') {
-      const infoQuestions = db.questions.filter((q: Question) => {
-        if (!q.discipline) return false;
-        const disciplineName = q.discipline.toLowerCase();
-        return disciplineName.includes('informática') || disciplineName.includes('informatica');
-      });
-      return shuffleArray(infoQuestions).slice(0, 5);
-    }
+  // ── FLUXO 1: INICIAR / CONTINUAR / REINICIAR MISSÃO SEM REPETIÇÃO ────────
+  const startMission = useCallback(async (
+    filters: MissionFilters,
+    opts?: { resetProgress?: boolean; nextBatch?: boolean }
+  ) => {
+    const userId = session?.user?.id;
+    const token = session?.access_token;
+    const missionId = buildMissionId(filters);
+    const title = buildMissionTitle(filters);
 
-    if (selectedFilters !== null) {
-      let filtered = [...db.questions];
+    setMissionLoading(true);
+    setShowCustomConfig(false);
 
-      if (selectedFilters.discipline && selectedFilters.discipline.trim() !== '') {
-        const targetDisc = selectedFilters.discipline.trim().toLowerCase();
-        filtered = filtered.filter((q: Question) => q.discipline?.trim().toLowerCase() === targetDisc);
+    try {
+      if (opts?.resetProgress) {
+        missionAnsweredRef.current = new Set();
+        missionSeenRef.current = new Set();
+        clearLocalMissionProgress(userId, missionId);
+        if (token && token !== 'mock-token') {
+          await fetch('/api/missions/reset', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({ missionId }),
+          }).catch(() => {});
+        }
       }
 
-      if (selectedFilters.disciplines && Array.isArray(selectedFilters.disciplines) && selectedFilters.disciplines.length > 0) {
-        const cleanedSelected = selectedFilters.disciplines.map((d: string) => d.trim().toLowerCase());
-        filtered = filtered.filter((q: Question) => {
+      const localProgress = getLocalMissionProgress(userId, missionId);
+      const scenarioSeedIds = Array.isArray(filters.answeredQuestionIds)
+        ? filters.answeredQuestionIds.map(String)
+        : [];
+
+      const memoryAnswered = new Set<string>([
+        ...(opts?.resetProgress ? [] : localProgress.answeredIds),
+        ...(opts?.resetProgress ? [] : scenarioSeedIds),
+        ...(opts?.nextBatch ? Array.from(missionAnsweredRef.current) : []),
+        ...(filters.hideAnswered ? userAttempts.map((a) => String(a.questionId)) : []),
+      ]);
+      const memorySeen = new Set<string>(
+        opts?.resetProgress
+          ? []
+          : [
+              ...localProgress.seenIds,
+              ...(opts?.nextBatch ? Array.from(missionSeenRef.current) : []),
+            ]
+      );
+
+      let resolvedQuestions: Question[] = [];
+      let totalMatching = 0;
+      let completedCount = 0;
+      let remainingCount = 0;
+      let exhausted = false;
+
+      let serverSuccess = false;
+      if (token && token !== 'mock-token') {
+        try {
+          const res = await fetch('/api/missions/questions', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({
+              missionId,
+              title,
+              filters,
+              excludeQuestionIds: Array.from(memoryAnswered),
+            }),
+          });
+          if (res.ok) {
+            const payload = await res.json();
+            if (!payload.schemaPending) {
+              resolvedQuestions = Array.isArray(payload.questions) ? payload.questions : [];
+              totalMatching = Number(payload.totalMatching || 0);
+              completedCount = Number(payload.completedCount || 0);
+              remainingCount = Number(payload.remainingCount || 0);
+              exhausted = Boolean(payload.exhausted);
+              serverSuccess = true;
+            }
+          }
+        } catch {
+          // fallback para filtragem local abaixo
+        }
+      }
+
+      if (!serverSuccess) {
+        const matching = filterQuestionsByCriteria(db.questions, filters);
+        const matchingIds = new Set(matching.map((q) => String(q.id)));
+        const answeredInMission = new Set(
+          Array.from(memoryAnswered).filter((id) => matchingIds.has(id))
+        );
+        const seenInMission = new Set(
+          Array.from(memorySeen).filter((id) => matchingIds.has(id) && !answeredInMission.has(id))
+        );
+
+        const neverSeenPool = matching.filter(
+          (q) => !answeredInMission.has(String(q.id)) && !seenInMission.has(String(q.id))
+        );
+        const seenUnansweredPool = matching.filter(
+          (q) => !answeredInMission.has(String(q.id)) && seenInMission.has(String(q.id))
+        );
+        const candidatePool = neverSeenPool.length > 0 ? neverSeenPool : seenUnansweredPool;
+
+        const rawLimit = filters?.limit !== undefined ? Number(filters.limit) : NaN;
+        const shuffled = shuffleQuestions(candidatePool);
+        resolvedQuestions =
+          Number.isInteger(rawLimit) && rawLimit > 0 ? shuffled.slice(0, rawLimit) : shuffled;
+        totalMatching = matching.length;
+        completedCount = answeredInMission.size;
+        remainingCount = Math.max(0, totalMatching - completedCount);
+        exhausted = totalMatching > 0 && remainingCount === 0;
+      }
+
+      // Garantia adicional anti-duplicação no lote entregue
+      const dedupedBatch: Question[] = [];
+      const seenBatchIds = new Set<string>();
+      for (const q of resolvedQuestions) {
+        const qId = String(q.id);
+        if (!memoryAnswered.has(qId) && !seenBatchIds.has(qId)) {
+          seenBatchIds.add(qId);
+          dedupedBatch.push(q);
+        }
+      }
+
+      missionAnsweredRef.current = memoryAnswered;
+      missionSeenRef.current = memorySeen;
+
+      setActiveMission((prev) => ({
+        missionId,
+        title,
+        filters,
+        questions: dedupedBatch,
+        totalMatching,
+        completedCount,
+        remainingCount,
+        exhausted: exhausted || (totalMatching > 0 && dedupedBatch.length === 0),
+        batchCompleted: false,
+        sessionCounter: (prev?.sessionCounter || 0) + 1,
+      }));
+    } finally {
+      setMissionLoading(false);
+    }
+  }, [session?.user?.id, session?.access_token, db.questions, userAttempts]);
+
+  const handleMissionIndexChange = useCallback(
+    (_index: number, questionId: string) => {
+      if (!activeMission) return;
+      const userId = session?.user?.id;
+      const token = session?.access_token;
+      const qId = String(questionId);
+      if (missionSeenRef.current.has(qId)) return;
+
+      missionSeenRef.current.add(qId);
+      saveLocalMissionProgress(
+        userId,
+        activeMission.missionId,
+        missionAnsweredRef.current,
+        missionSeenRef.current
+      );
+
+      if (token && token !== 'mock-token') {
+        fetch('/api/missions/progress', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            missionId: activeMission.missionId,
+            title: activeMission.title,
+            seenQuestionIds: [qId],
+          }),
+        }).catch(() => {});
+      }
+    },
+    [activeMission, session?.user?.id, session?.access_token]
+  );
+
+  // ── FLUXO 2: INICIAR / RETOMAR / REINICIAR SIMULADO PERSISTENTE ──────────
+  const buildExamPool = useCallback(
+    (examId: string): { title: string; questions: Question[]; durationSeconds: number } => {
+      if (examId === 'simulado_teste_info') {
+        const infoQuestions = db.questions.filter((q: Question) => {
           if (!q.discipline) return false;
-          return cleanedSelected.includes(q.discipline.trim().toLowerCase());
+          const disciplineName = q.discipline.toLowerCase();
+          return disciplineName.includes('informática') || disciplineName.includes('informatica');
         });
+        return {
+          title: 'Simulado Geral: Informática',
+          questions: shuffleQuestions(infoQuestions).slice(0, 5),
+          durationSeconds: 15 * 60,
+        };
       }
 
-      if (selectedFilters.topics && Array.isArray(selectedFilters.topics) && selectedFilters.topics.length > 0) {
-        const cleanedTopics = selectedFilters.topics.map((t: string) => t.trim().toLowerCase());
-        filtered = filtered.filter((q: Question) => {
-          if (!q.topic) return false;
-          return cleanedTopics.includes(q.topic.trim().toLowerCase());
+      const pkg = db.packages.find((p) => String(p.id) === String(examId)) as any;
+      if (pkg) {
+        const idSet = new Set((pkg.questionIds || []).map(String));
+        const matched = db.questions.filter((q) => idSet.has(String(q.id)));
+        const mins = Number(pkg.duration_minutes || 270);
+        return {
+          title: pkg.name || 'Simulado Oficial',
+          questions: matched,
+          durationSeconds: mins * 60,
+        };
+      }
+
+      return {
+        title: 'Simulado Operacional',
+        questions: shuffleQuestions(db.questions).slice(0, 20),
+        durationSeconds: 60 * 60,
+      };
+    },
+    [db.questions, db.packages]
+  );
+
+  const openSimulado = useCallback(
+    async (examId: string, opts?: { forceRestart?: boolean }) => {
+      const userId = session?.user?.id;
+      const token = session?.access_token;
+      if (!userId || db.questions.length === 0) return;
+
+      setSimuladoLoading(true);
+      setSimuladoResult(null);
+      setActivePackageId(examId);
+      setOpenSimuladoExamId(userId, examId);
+
+      try {
+        const forceRestart = Boolean(opts?.forceRestart);
+        if (forceRestart) {
+          clearLocalSimuladoSession(userId, examId);
+        }
+
+        let existingSession: SimuladoSession | null = null;
+        let revealedAnswers: Record<string, { correctOptionId: string; comment: string }> = {};
+
+        if (!forceRestart && token && token !== 'mock-token') {
+          try {
+            const res = await fetch(
+              `/api/simulado-sessions?examId=${encodeURIComponent(examId)}&status=in_progress`,
+              { headers: { Authorization: `Bearer ${token}` } }
+            );
+            if (res.ok) {
+              const payload = await res.json();
+              if (payload.session) {
+                existingSession = payload.session as SimuladoSession;
+                revealedAnswers = payload.revealedAnswers || {};
+              }
+            }
+          } catch {
+            // fallback para espelho local
+          }
+        }
+
+        const localCopy = !forceRestart ? getLocalSimuladoSession(userId, examId) : null;
+        if (localCopy && existingSession) {
+          const serverTime = new Date(existingSession.updated_at || 0).getTime();
+          const localTime = new Date(localCopy.updated_at || 0).getTime();
+          if (localTime > serverTime) {
+            existingSession = {
+              ...existingSession,
+              current_index: localCopy.current_index,
+              answers: { ...existingSession.answers, ...localCopy.answers },
+              elapsed_seconds: localCopy.elapsed_seconds,
+              remaining_seconds: localCopy.remaining_seconds,
+              updated_at: localCopy.updated_at,
+            };
+          }
+        } else if (!existingSession && localCopy) {
+          existingSession = localCopy;
+        }
+
+        const pool = buildExamPool(examId);
+        const questionMap = new Map<string, Question>(
+          db.questions.map((q) => [String(q.id), q])
+        );
+
+        let sessionToUse: SimuladoSession | null = existingSession;
+        let orderedQuestions: Question[] = [];
+
+        if (sessionToUse && Array.isArray(sessionToUse.question_ids) && sessionToUse.question_ids.length > 0) {
+          orderedQuestions = sessionToUse.question_ids
+            .map((id) => questionMap.get(String(id)))
+            .filter((q): q is Question => Boolean(q));
+        }
+
+        if (!sessionToUse || orderedQuestions.length === 0) {
+          orderedQuestions = pool.questions;
+          const questionIds = orderedQuestions.map((q) => String(q.id));
+
+          if (token && token !== 'mock-token' && questionIds.length > 0) {
+            try {
+              const createRes = await fetch('/api/simulado-sessions', {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  Authorization: `Bearer ${token}`,
+                },
+                body: JSON.stringify({
+                  examId,
+                  title: pool.title,
+                  questionIds,
+                  durationSeconds: pool.durationSeconds,
+                  config: { totalQuestions: questionIds.length },
+                  forceRestart,
+                }),
+              });
+              if (createRes.ok) {
+                const createPayload = await createRes.json();
+                if (createPayload.session) {
+                  sessionToUse = createPayload.session as SimuladoSession;
+                  if (createPayload.resumed && Array.isArray(sessionToUse.question_ids)) {
+                    const resumedQs = sessionToUse.question_ids
+                      .map((id) => questionMap.get(String(id)))
+                      .filter((q): q is Question => Boolean(q));
+                    if (resumedQs.length > 0) orderedQuestions = resumedQs;
+                    if (createPayload.revealedAnswers) {
+                      revealedAnswers = {
+                        ...revealedAnswers,
+                        ...createPayload.revealedAnswers,
+                      };
+                    }
+                  }
+                }
+              }
+            } catch {
+              // fallback local
+            }
+          }
+
+          if (!sessionToUse) {
+            sessionToUse = {
+              id: `local_${examId}_${Date.now()}`,
+              user_id: userId,
+              exam_id: examId,
+              title: pool.title,
+              status: 'in_progress',
+              config: { totalQuestions: questionIds.length },
+              question_ids: questionIds,
+              current_index: 0,
+              answers: {},
+              duration_seconds: pool.durationSeconds,
+              elapsed_seconds: 0,
+              remaining_seconds: pool.durationSeconds > 0 ? pool.durationSeconds : null,
+              started_at: new Date().toISOString(),
+              completed_at: null,
+              updated_at: new Date().toISOString(),
+            };
+          }
+        }
+
+        const initialAnswers: Record<string, string> = {};
+        if (sessionToUse.answers) {
+          for (const [qId, rec] of Object.entries(sessionToUse.answers)) {
+            if (rec?.selected_option) {
+              initialAnswers[qId] = rec.selected_option;
+            }
+          }
+        }
+
+        saveLocalSimuladoSession(userId, sessionToUse);
+        simuladoTimerRef.current = {
+          elapsedSeconds: sessionToUse.elapsed_seconds || 0,
+          remainingSeconds: sessionToUse.remaining_seconds,
+        };
+
+        setActiveSimulado({
+          session: sessionToUse,
+          questions: orderedQuestions,
+          initialAnswers,
+          revealedAnswers,
+          viewerKey: `${sessionToUse.id}_${forceRestart ? 'restart' : 'resume'}`,
         });
+      } finally {
+        setSimuladoLoading(false);
       }
-      if (selectedFilters.topic && selectedFilters.topic.trim() !== '') {
-        const targetTopic = selectedFilters.topic.trim().toLowerCase();
-        filtered = filtered.filter((q: Question) => q.topic?.trim().toLowerCase() === targetTopic);
-      }
+    },
+    [session?.user?.id, session?.access_token, db.questions, buildExamPool]
+  );
 
-      if (selectedFilters.contestClass && selectedFilters.contestClass.trim() !== '') {
-        const targetClass = selectedFilters.contestClass.trim().toLowerCase();
-        filtered = filtered.filter((q: Question) => q.contestClass?.trim().toLowerCase() === targetClass);
-      }
+  // Retomada automática ao recarregar a página enquanto estava dentro de um simulado
+  useEffect(() => {
+    const userId = session?.user?.id;
+    if (!userId || !isPaid || loading || db.questions.length === 0) return;
+    if (autoResumedUserRef.current === userId) return;
+    autoResumedUserRef.current = userId;
 
-      if (selectedFilters.board && selectedFilters.board.trim() !== '') {
-        const targetBoard = selectedFilters.board.trim().toLowerCase();
-        filtered = filtered.filter((q: Question) => q.board?.trim().toLowerCase() === targetBoard);
-      }
-
-      if (selectedFilters.year && String(selectedFilters.year).trim() !== '') {
-        const targetYear = String(selectedFilters.year).trim();
-        filtered = filtered.filter((q: Question) => String(q.year).trim() === targetYear);
-      }
-
-      if (selectedFilters.difficulty && selectedFilters.difficulty.trim() !== '') {
-        const targetDiff = selectedFilters.difficulty.trim().toLowerCase();
-        filtered = filtered.filter((q: Question) => q.difficulty?.trim().toLowerCase() === targetDiff);
-      }
-
-      if (selectedFilters.institution && selectedFilters.institution.trim() !== '') {
-        const targetInst = selectedFilters.institution.trim().toLowerCase();
-        filtered = filtered.filter((q: Question) => q.institution?.trim().toLowerCase() === targetInst);
-      }
-
-      if ((selectedFilters.hideAnswered || selectedFilters.answeredQuestionIds) && selectedFilters.answeredQuestionIds?.length > 0) {
-        const answeredIds = selectedFilters.answeredQuestionIds.map((id: any) => String(id));
-        filtered = filtered.filter((q: Question) => !answeredIds.includes(String(q.id)));
-      }
-
-      const shuffled = shuffleArray(filtered);
-      const limit = parseInt(selectedFilters.limit);
-      return isNaN(limit) ? shuffled : shuffled.slice(0, limit);
+    const openExamId = getOpenSimuladoExamId(userId);
+    if (openExamId) {
+      setCurrentPage('my-packages');
+      openSimulado(openExamId);
     }
+  }, [session?.user?.id, isPaid, loading, db.questions.length, openSimulado]);
 
-    return shuffleArray(db.questions).slice(0, 20);
-  }, [db.questions, selectedFilters, activePackageId]);
+  const handleSimuladoIndexChange = useCallback(
+    (newIndex: number, _questionId: string) => {
+      if (!activeSimulado) return;
+      if (activeSimulado.session.current_index === newIndex) return;
 
-  const handleCalculateResult = () => {
-    const endTime = Date.now();
-    const timeSpentMs = endTime - simuladoStartTime;
-    const total = displayedQuestions.length;
-    const correct = currentSimuladoAnswers.filter(a => a.isCorrect).length;
+      const updatedSession: SimuladoSession = {
+        ...activeSimulado.session,
+        current_index: newIndex,
+        elapsed_seconds: simuladoTimerRef.current.elapsedSeconds,
+        remaining_seconds: simuladoTimerRef.current.remainingSeconds,
+        updated_at: new Date().toISOString(),
+      };
+
+      setActiveSimulado((prev) =>
+        prev ? { ...prev, session: updatedSession } : null
+      );
+      saveLocalSimuladoSession(session?.user?.id, updatedSession);
+
+      patchSimuladoSessionRemote(session?.access_token, updatedSession.id, {
+        currentIndex: newIndex,
+        elapsedSeconds: updatedSession.elapsed_seconds,
+        remainingSeconds: updatedSession.remaining_seconds,
+      });
+    },
+    [activeSimulado, session?.user?.id, session?.access_token]
+  );
+
+  const handlePauseSimulado = useCallback(async () => {
+    const userId = session?.user?.id;
+    const token = session?.access_token;
+    if (activeSimulado) {
+      const updatedSession: SimuladoSession = {
+        ...activeSimulado.session,
+        elapsed_seconds: simuladoTimerRef.current.elapsedSeconds,
+        remaining_seconds: simuladoTimerRef.current.remainingSeconds,
+        updated_at: new Date().toISOString(),
+      };
+      saveLocalSimuladoSession(userId, updatedSession);
+      await patchSimuladoSessionRemote(token, updatedSession.id, {
+        currentIndex: updatedSession.current_index,
+        elapsedSeconds: updatedSession.elapsed_seconds,
+        remainingSeconds: updatedSession.remaining_seconds,
+      });
+    }
+    setOpenSimuladoExamId(userId, null);
+    setActivePackageId(null);
+    setActiveSimulado(null);
+    await refreshInProgressSimulados();
+  }, [activeSimulado, session?.user?.id, session?.access_token, refreshInProgressSimulados]);
+
+  const handleAbandonSimuladoSession = useCallback(
+    async (examId: string, sessionId?: string) => {
+      const userId = session?.user?.id;
+      const token = session?.access_token;
+      clearLocalSimuladoSession(userId, examId);
+      setInProgressSimulados((prev) => prev.filter((s) => s.exam_id !== examId));
+      if (sessionId) {
+        await patchSimuladoSessionRemote(token, sessionId, {
+          status: 'abandoned',
+          completedAt: new Date().toISOString(),
+        });
+      }
+    },
+    [session?.user?.id, session?.access_token]
+  );
+
+  const handleAnswer = useCallback(
+    async (a: UserAttempt) => {
+      addAttempt(a);
+      const userId = session?.user?.id;
+      const token = session?.access_token;
+
+      if (currentPage === 'free-study' && activeMission) {
+        const qId = String(a.questionId);
+        const alreadyCounted = missionAnsweredRef.current.has(qId);
+        missionAnsweredRef.current.add(qId);
+        missionSeenRef.current.add(qId);
+        saveLocalMissionProgress(
+          userId,
+          activeMission.missionId,
+          missionAnsweredRef.current,
+          missionSeenRef.current
+        );
+
+        if (!alreadyCounted) {
+          setActiveMission((prev) => {
+            if (!prev) return null;
+            const nextCompleted = Math.min(prev.totalMatching, prev.completedCount + 1);
+            const nextRemaining = Math.max(0, prev.totalMatching - nextCompleted);
+            return {
+              ...prev,
+              completedCount: nextCompleted,
+              remainingCount: nextRemaining,
+              exhausted: prev.totalMatching > 0 && nextRemaining === 0,
+            };
+          });
+        }
+
+        if (token && token !== 'mock-token') {
+          fetch('/api/missions/progress', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({
+              missionId: activeMission.missionId,
+              title: activeMission.title,
+              answeredQuestionIds: [qId],
+              seenQuestionIds: [qId],
+            }),
+          }).catch(() => {});
+        }
+      }
+
+      if (currentPage === 'my-packages' && activeSimulado) {
+        const record: SimuladoAnswerRecord = {
+          question_id: String(a.questionId),
+          selected_option: String(a.selectedOptionId),
+          is_correct: Boolean(a.isCorrect),
+          answered_at: new Date(a.timestamp || Date.now()).toISOString(),
+          time_spent_ms: a.timeSpent,
+          discipline: a.discipline,
+          topic: a.topic,
+        };
+
+        const nextAnswers: Record<string, SimuladoAnswerRecord> = {
+          ...(activeSimulado.session.answers || {}),
+          [record.question_id]: record,
+        };
+
+        const updatedSession: SimuladoSession = {
+          ...activeSimulado.session,
+          answers: nextAnswers,
+          elapsed_seconds: simuladoTimerRef.current.elapsedSeconds,
+          remaining_seconds: simuladoTimerRef.current.remainingSeconds,
+          updated_at: new Date().toISOString(),
+        };
+
+        setActiveSimulado((prev) =>
+          prev ? { ...prev, session: updatedSession } : null
+        );
+        saveLocalSimuladoSession(userId, updatedSession);
+
+        patchSimuladoSessionRemote(token, updatedSession.id, {
+          currentIndex: updatedSession.current_index,
+          answers: { [record.question_id]: record },
+          elapsedSeconds: updatedSession.elapsed_seconds,
+          remainingSeconds: updatedSession.remaining_seconds,
+        });
+      }
+    },
+    [addAttempt, currentPage, activeMission, activeSimulado, session?.user?.id, session?.access_token]
+  );
+
+  const handleCalculateResult = useCallback(async () => {
+    if (!activeSimulado) return;
+
+    const sessionSnapshot = activeSimulado.session;
+    const questions = activeSimulado.questions;
+    const savedAnswers = Object.values(sessionSnapshot.answers || {}) as SimuladoAnswerRecord[];
+    const total = questions.length;
+    const correct = savedAnswers.filter((a) => a.is_correct).length;
     const rate = total > 0 ? (correct / total) * 100 : 0;
 
     const disciplineMap: Record<string, { correct: number; total: number }> = {};
-    displayedQuestions.forEach(q => {
+    questions.forEach((q) => {
       if (!disciplineMap[q.discipline]) disciplineMap[q.discipline] = { correct: 0, total: 0 };
       disciplineMap[q.discipline].total++;
     });
 
-    currentSimuladoAnswers.forEach(a => {
-      if (disciplineMap[a.discipline]) {
-        if (a.isCorrect) disciplineMap[a.discipline].correct++;
+    savedAnswers.forEach((a) => {
+      if (a.discipline && disciplineMap[a.discipline] && a.is_correct) {
+        disciplineMap[a.discipline].correct++;
       }
     });
 
@@ -339,26 +915,44 @@ const App: React.FC = () => {
       name,
       correct: data.correct,
       total: data.total,
-      rate: Math.round((data.correct / data.total) * 100)
+      rate: data.total > 0 ? Math.round((data.correct / data.total) * 100) : 0,
     }));
 
-    const totalSeconds = Math.floor(timeSpentMs / 1000);
+    const totalSeconds = Math.max(0, simuladoTimerRef.current.elapsedSeconds);
     const hours = Math.floor(totalSeconds / 3600);
     const minutes = Math.floor((totalSeconds % 3600) / 60);
     const remainingSeconds = totalSeconds % 60;
-    
-    const timeString = hours > 0 ? `${hours}h ${minutes}m ${remainingSeconds}s` : `${minutes}m ${remainingSeconds}s`;
+    const timeString =
+      hours > 0 ? `${hours}h ${minutes}m ${remainingSeconds}s` : `${minutes}m ${remainingSeconds}s`;
 
+    const userId = session?.user?.id;
+    const token = session?.access_token;
+
+    clearLocalSimuladoSession(userId, sessionSnapshot.exam_id);
+    setOpenSimuladoExamId(userId, null);
+    setInProgressSimulados((prev) =>
+      prev.filter((s) => s.exam_id !== sessionSnapshot.exam_id)
+    );
+
+    await patchSimuladoSessionRemote(token, sessionSnapshot.id, {
+      status: 'completed',
+      elapsedSeconds: totalSeconds,
+      remainingSeconds: simuladoTimerRef.current.remainingSeconds,
+      completedAt: new Date().toISOString(),
+    });
+
+    setActiveSimulado(null);
     setSimuladoResult({ total, correct, rate: rate.toFixed(1), timeString, disciplineStats });
-  };
+  }, [activeSimulado, session?.user?.id, session?.access_token]);
 
   const resetMission = (newPage: string) => {
+    setOpenSimuladoExamId(session?.user?.id, null);
     setCurrentPage(newPage);
-    setSelectedFilters(null);
     setActivePackageId(null);
+    setActiveSimulado(null);
+    setActiveMission(null);
     setShowCustomConfig(false);
     setSimuladoResult(null);
-    setCurrentSimuladoAnswers([]);
   };
 
   const renderStudent = () => {
@@ -366,80 +960,247 @@ const App: React.FC = () => {
     if (currentPage === 'profile') return <UserProfile accessInfo={accessInfo} />;
 
     if (currentPage === 'free-study') {
-      if (!selectedFilters && !showCustomConfig) {
+      if (missionLoading) {
+        return (
+          <div className="py-24 flex flex-col items-center justify-center gap-4">
+            <Loader2 className="w-10 h-10 text-primary animate-spin" />
+            <p className="reading-muted text-xs font-black uppercase tracking-widest">
+              Filtrando questões inéditas da missão...
+            </p>
+          </div>
+        );
+      }
+
+      if (!activeMission && !showCustomConfig) {
         return (
           <TargetSelector
             tags={db.tags}
             questions={db.questions}
-            savedScenarios={savedScenarios} 
-            onSelect={(f: any) => f.isCustom ? setShowCustomConfig(true) : setSelectedFilters(f)}
+            savedScenarios={savedScenarios}
+            onSelect={(f: any) =>
+              f.isCustom ? setShowCustomConfig(true) : startMission(f)
+            }
           />
         );
       }
-      if (showCustomConfig && !selectedFilters) {
+      if (showCustomConfig && !activeMission) {
         return (
           <CustomTraining
             tags={db.tags}
             questions={db.questions}
-            userId={session?.user?.id} 
-            answeredQuestionIds={userAttempts.map(a => String(a.questionId))} 
-            onStart={(f: any) => setSelectedFilters(f)}
+            userId={session?.user?.id}
+            answeredQuestionIds={userAttempts.map((a) => String(a.questionId))}
+            onStart={(f: any) => startMission(f)}
             onCancel={() => setShowCustomConfig(false)}
           />
         );
       }
-      return (
-        <div className="space-y-8">
-          <div className="flex justify-between items-center bg-white/50 dark:bg-white/[0.02] p-4 rounded-3xl border border-gray-300 dark:border-white/10">
-            <button onClick={() => { setSelectedFilters(null); setShowCustomConfig(false); }} className="px-6 py-2 bg-gray-200 dark:bg-white/5 rounded-xl text-[10px] font-black uppercase transition-all">← Mudar Missão</button>
-            <div className="px-6 py-2 text-primary text-[10px] font-black uppercase flex items-center gap-2"><History className="w-4 h-4" /> Operação Ativa</div>
+
+      if (activeMission) {
+        if (activeMission.totalMatching === 0) {
+          return (
+            <div className="max-w-2xl mx-auto py-12">
+              <div className="reading-card bg-white dark:bg-white/[0.03] border border-gray-300 dark:border-white/10 rounded-3xl p-6 md:p-10 text-center space-y-5">
+                <Target className="w-12 h-12 text-primary mx-auto" />
+                <h2 className="text-xl md:text-2xl font-black uppercase italic">
+                  Nenhuma questão encontrada
+                </h2>
+                <p className="reading-muted text-sm text-gray-600 dark:text-white/60">
+                  Não há questões cadastradas para a combinação de filtros selecionada.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setActiveMission(null)}
+                  className="px-6 py-4 bg-primary text-black font-black text-xs uppercase tracking-widest rounded-2xl cursor-pointer"
+                >
+                  Voltar para Missões
+                </button>
+              </div>
+            </div>
+          );
+        }
+
+        if (activeMission.questions.length === 0 || (activeMission.batchCompleted && activeMission.remainingCount === 0)) {
+          return (
+            <div className="max-w-2xl mx-auto py-8 animate-in fade-in duration-400">
+              <div className="reading-card bg-white dark:bg-white/[0.03] border-2 border-primary/40 rounded-3xl p-6 md:p-10 text-center space-y-6">
+                <div className="reading-badge w-16 h-16 rounded-2xl bg-emerald-500/15 text-emerald-500 flex items-center justify-center mx-auto">
+                  <CheckCircle2 className="w-9 h-9" />
+                </div>
+                <div className="space-y-2">
+                  <span className="text-primary text-[10px] font-black uppercase tracking-[0.25em]">
+                    Missão Concluída · {activeMission.title}
+                  </span>
+                  <h2 className="text-2xl md:text-3xl font-black uppercase italic">
+                    Todas as questões desta missão foram concluídas!
+                  </h2>
+                  <p className="reading-muted text-sm text-gray-600 dark:text-white/60">
+                    Você já respondeu todas as {activeMission.totalMatching} questões disponíveis desta missão sem repetições.
+                  </p>
+                </div>
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => startMission(activeMission.filters, { resetProgress: true })}
+                    className="px-6 py-4 bg-primary text-black font-black text-xs uppercase tracking-widest rounded-2xl flex items-center justify-center gap-2 hover:brightness-105 cursor-pointer"
+                  >
+                    <RotateCcw className="w-4 h-4" /> Reiniciar missão / refazer questões
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveMission(null)}
+                    className="reading-badge px-6 py-4 border border-gray-300 dark:border-white/15 font-black text-xs uppercase tracking-widest rounded-2xl flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <ArrowLeft className="w-4 h-4" /> Voltar para missões
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        }
+
+        if (activeMission.batchCompleted && activeMission.remainingCount > 0) {
+          return (
+            <div className="max-w-2xl mx-auto py-8 animate-in fade-in duration-400">
+              <div className="reading-card bg-white dark:bg-white/[0.03] border border-gray-300 dark:border-white/10 rounded-3xl p-6 md:p-10 text-center space-y-6">
+                <div className="reading-badge w-16 h-16 rounded-2xl bg-primary/15 text-primary flex items-center justify-center mx-auto">
+                  <Target className="w-9 h-9" />
+                </div>
+                <div className="space-y-2">
+                  <span className="text-primary text-[10px] font-black uppercase tracking-[0.25em]">
+                    Lote Finalizado · {activeMission.title}
+                  </span>
+                  <h2 className="text-2xl md:text-3xl font-black uppercase italic">
+                    Ainda restam {activeMission.remainingCount} questões inéditas
+                  </h2>
+                  <p className="reading-muted text-sm text-gray-600 dark:text-white/60">
+                    Você já concluiu {activeMission.completedCount} de {activeMission.totalMatching} questões nesta missão. As próximas virão sem repetir nenhuma questão já feita.
+                  </p>
+                </div>
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => startMission(activeMission.filters, { nextBatch: true })}
+                    className="px-6 py-4 bg-primary text-black font-black text-xs uppercase tracking-widest rounded-2xl flex items-center justify-center gap-2 hover:brightness-105 cursor-pointer"
+                  >
+                    <Play className="w-4 h-4 fill-current" /> Próximas questões ({activeMission.remainingCount} restantes)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveMission(null)}
+                    className="reading-badge px-6 py-4 border border-gray-300 dark:border-white/15 font-black text-xs uppercase tracking-widest rounded-2xl flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <ArrowLeft className="w-4 h-4" /> Voltar para missões
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        }
+
+        return (
+          <div className="space-y-3 md:space-y-5">
+            <div className="reading-card flex flex-wrap justify-between items-center gap-2 bg-white/50 dark:bg-white/[0.02] px-3 py-2.5 md:p-4 rounded-2xl md:rounded-3xl border border-gray-300 dark:border-white/10">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => { setActiveMission(null); setShowCustomConfig(false); }}
+                  className="reading-badge px-3.5 md:px-5 py-2 bg-gray-200 dark:bg-white/5 rounded-xl text-[10px] font-black uppercase transition-all cursor-pointer"
+                >
+                  ← Mudar Missão
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (confirm('Deseja reiniciar o progresso desta missão para refazer todas as questões?')) {
+                      startMission(activeMission.filters, { resetProgress: true });
+                    }
+                  }}
+                  title="Reiniciar histórico desta missão"
+                  className="reading-badge px-3 py-2 border border-gray-300 dark:border-white/10 rounded-xl text-[10px] font-black uppercase flex items-center gap-1.5 hover:border-primary transition-all cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" /> Reiniciar
+                </button>
+              </div>
+              <div className="flex items-center gap-2 text-primary text-[10px] font-black uppercase">
+                <History className="w-4 h-4 shrink-0" />
+                <span>
+                  {activeMission.completedCount}/{activeMission.totalMatching} feitas · {activeMission.remainingCount} restantes
+                </span>
+              </div>
+            </div>
+
+            <QuestionViewer
+              questions={activeMission.questions}
+              missionId={activeMission.missionId}
+              sessionKey={`${activeMission.missionId}_${activeMission.sessionCounter}`}
+              onAnswer={handleAnswer}
+              onIndexChange={handleMissionIndexChange}
+              onFinishBatch={() =>
+                setActiveMission((prev) => (prev ? { ...prev, batchCompleted: true } : null))
+              }
+              finishButtonLabel={
+                activeMission.remainingCount > 0 ? 'Próximo Lote' : 'Concluir Missão'
+              }
+            />
           </div>
-          <QuestionViewer questions={displayedQuestions} onAnswer={addAttempt} />
-        </div>
-      );
+        );
+      }
+      return null;
     }
 
     if (currentPage === 'my-packages') {
+      if (simuladoLoading) {
+        return (
+          <div className="py-24 flex flex-col items-center justify-center gap-4">
+            <Loader2 className="w-10 h-10 text-primary animate-spin" />
+            <p className="reading-muted text-xs font-black uppercase tracking-widest">
+              Sincronizando sessão do simulado...
+            </p>
+          </div>
+        );
+      }
+
       if (simuladoResult) {
         return (
-          <div className="max-w-4xl mx-auto space-y-8 animate-in fade-in zoom-in-95 duration-500 py-4">
+          <div className="max-w-4xl mx-auto space-y-6 md:space-y-8 animate-in fade-in zoom-in-95 duration-500 py-2 md:py-4">
             <div className="text-center space-y-3">
-              <div className="inline-flex p-4 bg-primary/10 text-primary border border-primary/20 rounded-[2rem] shadow-xl shadow-primary/5">
-                <Award className="w-12 h-12" />
+              <div className="reading-badge inline-flex p-4 bg-primary/10 text-primary border border-primary/20 rounded-[2rem] shadow-xl shadow-primary/5">
+                <Award className="w-10 h-10 md:w-12 md:h-12" />
               </div>
-              <h1 className="text-4xl font-black uppercase tracking-tighter italic text-white leading-none">Relatório Operacional</h1>
-              <p className="text-[10px] font-black uppercase tracking-[0.3em] text-white/40">Desempenho consolidado do simulado</p>
+              <h1 className="text-3xl md:text-4xl font-black uppercase tracking-tighter italic text-gray-900 dark:text-white leading-none">Relatório Operacional</h1>
+              <p className="reading-muted text-[10px] font-black uppercase tracking-[0.3em] text-gray-500 dark:text-white/40">Desempenho consolidado do simulado</p>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              <div className="bg-white/[0.02] border border-white/10 p-6 rounded-[2rem] flex flex-col justify-between group hover:border-primary/50 transition-all">
-                <span className="text-[10px] font-black uppercase tracking-widest text-white/40 flex items-center gap-2"><Target className="w-4 h-4 text-primary" /> Índice de Acertos</span>
-                <p className="text-4xl font-black italic text-primary tracking-tighter mt-4">{simuladoResult.correct} <span className="text-sm font-normal text-white/30">de {simuladoResult.total} Qs</span></p>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 md:gap-6">
+              <div className="reading-card bg-white dark:bg-white/[0.02] border border-gray-300 dark:border-white/10 p-5 md:p-6 rounded-2xl md:rounded-[2rem] flex flex-col justify-between group hover:border-primary/50 transition-all">
+                <span className="reading-muted text-[10px] font-black uppercase tracking-widest text-gray-500 dark:text-white/40 flex items-center gap-2"><Target className="w-4 h-4 text-primary" /> Índice de Acertos</span>
+                <p className="text-3xl md:text-4xl font-black italic text-primary tracking-tighter mt-4">{simuladoResult.correct} <span className="reading-muted text-sm font-normal text-gray-500 dark:text-white/30">de {simuladoResult.total} Qs</span></p>
               </div>
-              <div className="bg-white/[0.02] border border-white/10 p-6 rounded-[2rem] flex flex-col justify-between group hover:border-cyan-400 transition-all">
-                <span className="text-[10px] font-black uppercase tracking-widest text-white/40 flex items-center gap-2"><BarChart3 className="w-4 h-4 text-cyan-400" /> Precisão Geral</span>
-                <p className="text-4xl font-black italic text-cyan-400 tracking-tighter mt-4">{simuladoResult.rate}%</p>
+              <div className="reading-card bg-white dark:bg-white/[0.02] border border-gray-300 dark:border-white/10 p-5 md:p-6 rounded-2xl md:rounded-[2rem] flex flex-col justify-between group hover:border-cyan-400 transition-all">
+                <span className="reading-muted text-[10px] font-black uppercase tracking-widest text-gray-500 dark:text-white/40 flex items-center gap-2"><BarChart3 className="w-4 h-4 text-cyan-400" /> Precisão Geral</span>
+                <p className="text-3xl md:text-4xl font-black italic text-cyan-400 tracking-tighter mt-4">{simuladoResult.rate}%</p>
               </div>
-              <div className="bg-white/[0.02] border border-white/10 p-6 rounded-[2rem] flex flex-col justify-between group hover:border-amber-400 transition-all">
-                <span className="text-[10px] font-black uppercase tracking-widest text-white/40 flex items-center gap-2"><Clock className="w-4 h-4 text-amber-400" /> Tempo Decorrido</span>
+              <div className="reading-card bg-white dark:bg-white/[0.02] border border-gray-300 dark:border-white/10 p-5 md:p-6 rounded-2xl md:rounded-[2rem] flex flex-col justify-between group hover:border-amber-400 transition-all">
+                <span className="reading-muted text-[10px] font-black uppercase tracking-widest text-gray-500 dark:text-white/40 flex items-center gap-2"><Clock className="w-4 h-4 text-amber-400" /> Tempo Decorrido</span>
                 <p className="text-2xl font-black italic text-amber-400 tracking-tight mt-6">{simuladoResult.timeString}</p>
               </div>
             </div>
 
-            <div className="bg-white/[0.02] border border-white/10 p-8 rounded-[2.5rem]">
-              <h3 className="text-white font-black uppercase italic tracking-tighter text-lg mb-6 flex items-center gap-2">
+            <div className="reading-card bg-white dark:bg-white/[0.02] border border-gray-300 dark:border-white/10 p-5 md:p-8 rounded-2xl md:rounded-[2.5rem]">
+              <h3 className="text-gray-900 dark:text-white font-black uppercase italic tracking-tighter text-lg mb-6 flex items-center gap-2">
                 <BarChart3 className="w-5 h-5 text-primary" /> Domínio por Área Temática
               </h3>
-              <div className="space-y-6">
+              <div className="space-y-5">
                 {simuladoResult.disciplineStats.map((d: any) => (
                   <div key={d.name} className="space-y-2">
                     <div className="flex justify-between text-[11px] font-black uppercase tracking-wider">
-                      <span className="text-white/70">{d.name}</span>
-                      <span className={d.rate >= 70 ? "text-primary" : "text-red-500"}>
+                      <span className="text-gray-700 dark:text-white/70">{d.name}</span>
+                      <span className={d.rate >= 70 ? 'text-primary' : 'text-red-500'}>
                         {d.correct}/{d.total} ({d.rate}%)
                       </span>
                     </div>
-                    <div className="h-2 w-full bg-white/5 rounded-full overflow-hidden">
+                    <div className="h-2 w-full bg-gray-200 dark:bg-white/5 rounded-full overflow-hidden">
                       <div className={`h-full transition-all duration-1000 ${d.rate >= 70 ? 'bg-primary' : 'bg-red-500'}`} style={{ width: `${d.rate}%` }} />
                     </div>
                   </div>
@@ -447,29 +1208,56 @@ const App: React.FC = () => {
               </div>
             </div>
 
-            <button onClick={() => resetMission('my-packages')} className="w-full py-5 bg-white/5 border border-white/10 hover:bg-primary hover:text-black text-white rounded-2xl font-black text-xs uppercase tracking-widest transition-all flex items-center justify-center gap-2">
-              <ChevronLeft className="w-4 h-4" /> Voltar aos Simulados
+            <button type="button" onClick={() => resetMission('my-packages')} className="reading-card w-full py-4 md:py-5 bg-white dark:bg-white/5 border border-gray-300 dark:border-white/10 hover:bg-primary hover:text-black text-gray-900 dark:text-white rounded-2xl font-black text-xs uppercase tracking-widest transition-all flex items-center justify-center gap-2 cursor-pointer">
+              Voltar aos Simulados
             </button>
           </div>
         );
       }
 
-      if (activePackageId === 'simulado_teste_info') {
+      if (activePackageId && activeSimulado) {
         return (
-          <div className="space-y-6">
-            <SimuladoHUD durationMinutes={15} title="Simulado Teste: Informática" onTimeOut={handleCalculateResult} onCancel={() => setActivePackageId(null)} />
-            <QuestionViewer 
-              questions={displayedQuestions} 
-              onAnswer={(attempt) => {
-                addAttempt(attempt); 
-                setCurrentSimuladoAnswers(prev => [...prev, attempt]); 
-              }} 
+          <div className="space-y-3 md:space-y-6">
+            <SimuladoHUD
+              sessionId={activeSimulado.session.id}
+              viewerKey={activeSimulado.viewerKey}
+              title={activeSimulado.session.title}
+              durationSeconds={activeSimulado.session.duration_seconds}
+              initialElapsedSeconds={activeSimulado.session.elapsed_seconds}
+              initialRemainingSeconds={activeSimulado.session.remaining_seconds}
+              currentIndex={activeSimulado.session.current_index}
+              accessToken={session?.access_token}
+              userId={session?.user?.id}
+              sessionSnapshot={activeSimulado.session}
+              timerRef={simuladoTimerRef}
+              onTimeOut={handleCalculateResult}
+              onPause={handlePauseSimulado}
+              onRestart={() => {
+                if (confirm('Deseja reiniciar este simulado do zero? Todo o progresso atual será perdido.')) {
+                  openSimulado(activeSimulado.session.exam_id, { forceRestart: true });
+                }
+              }}
+            />
+            <QuestionViewer
+              questions={activeSimulado.questions}
+              sessionKey={activeSimulado.viewerKey}
+              initialIndex={activeSimulado.session.current_index}
+              initialAnswers={activeSimulado.initialAnswers}
+              initialRevealedAnswers={activeSimulado.revealedAnswers}
+              onAnswer={handleAnswer}
+              onIndexChange={handleSimuladoIndexChange}
               onFinishSimulado={handleCalculateResult}
             />
           </div>
         );
       }
-      return <SimuladosPage onSelectSimulado={(id: string) => setActivePackageId(id)} />;
+      return (
+        <SimuladosPage
+          inProgressSessions={inProgressSimulados}
+          onSelectSimulado={(id, opts) => openSimulado(id, opts)}
+          onAbandonSession={handleAbandonSimuladoSession}
+        />
+      );
     }
     return null;
   };
@@ -571,19 +1359,120 @@ const App: React.FC = () => {
 };
 
 interface SimuladoHUDProps {
-  durationMinutes: number;
+  sessionId: string;
+  viewerKey: string;
   title: string;
+  durationSeconds: number;
+  initialElapsedSeconds: number;
+  initialRemainingSeconds: number | null;
+  currentIndex: number;
+  accessToken?: string;
+  userId?: string;
+  sessionSnapshot: SimuladoSession;
+  timerRef: React.MutableRefObject<{ elapsedSeconds: number; remainingSeconds: number | null }>;
   onTimeOut: () => void;
-  onCancel: () => void;
+  onPause: () => void;
+  onRestart: () => void;
 }
 
-const SimuladoHUD: React.FC<SimuladoHUDProps> = ({ durationMinutes, title, onTimeOut, onCancel }) => {
-  const [timeLeft, setTimeLeft] = useState(durationMinutes * 60);
+const SimuladoHUD: React.FC<SimuladoHUDProps> = ({
+  sessionId,
+  viewerKey,
+  title,
+  durationSeconds,
+  initialElapsedSeconds,
+  initialRemainingSeconds,
+  currentIndex,
+  accessToken,
+  userId,
+  sessionSnapshot,
+  timerRef,
+  onTimeOut,
+  onPause,
+  onRestart,
+}) => {
+  const isTimed = durationSeconds > 0;
+  const [elapsedSeconds, setElapsedSeconds] = useState(initialElapsedSeconds);
+  const [timeLeft, setTimeLeft] = useState<number | null>(
+    isTimed ? (initialRemainingSeconds ?? durationSeconds) : null
+  );
+  const timedOutRef = useRef(false);
+
   useEffect(() => {
-    if (timeLeft <= 0) { onTimeOut(); return; }
-    const timer = setInterval(() => setTimeLeft(prev => prev - 1), 1000);
+    timedOutRef.current = false;
+    setElapsedSeconds(initialElapsedSeconds);
+    setTimeLeft(isTimed ? (initialRemainingSeconds ?? durationSeconds) : null);
+    timerRef.current = {
+      elapsedSeconds: initialElapsedSeconds,
+      remainingSeconds: isTimed ? (initialRemainingSeconds ?? durationSeconds) : null,
+    };
+  }, [sessionId, viewerKey]);
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setElapsedSeconds((prevElapsed) => {
+        const nextElapsed = prevElapsed + 1;
+        timerRef.current.elapsedSeconds = nextElapsed;
+        return nextElapsed;
+      });
+
+      if (isTimed) {
+        setTimeLeft((prevLeft) => {
+          const nextLeft = Math.max(0, (prevLeft ?? durationSeconds) - 1);
+          timerRef.current.remainingSeconds = nextLeft;
+          if (nextLeft <= 0 && !timedOutRef.current) {
+            timedOutRef.current = true;
+            setTimeout(() => onTimeOut(), 0);
+          }
+          return nextLeft;
+        });
+      }
+    }, 1000);
     return () => clearInterval(timer);
-  }, [timeLeft, onTimeOut]);
+  }, [isTimed, durationSeconds, onTimeOut, timerRef]);
+
+  const flushProgress = useCallback(
+    (keepalive = false) => {
+      const updated: SimuladoSession = {
+        ...sessionSnapshot,
+        current_index: currentIndex,
+        elapsed_seconds: timerRef.current.elapsedSeconds,
+        remaining_seconds: timerRef.current.remainingSeconds,
+        updated_at: new Date().toISOString(),
+      };
+      saveLocalSimuladoSession(userId, updated);
+      patchSimuladoSessionRemote(
+        accessToken,
+        sessionId,
+        {
+          currentIndex,
+          elapsedSeconds: timerRef.current.elapsedSeconds,
+          remainingSeconds: timerRef.current.remainingSeconds,
+        },
+        keepalive
+      );
+    },
+    [sessionSnapshot, currentIndex, userId, accessToken, sessionId, timerRef]
+  );
+
+  useEffect(() => {
+    const syncInterval = setInterval(() => flushProgress(false), 10000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') flushProgress(true);
+    };
+    const onPageHide = () => flushProgress(true);
+
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('beforeunload', onPageHide);
+
+    return () => {
+      clearInterval(syncInterval);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('beforeunload', onPageHide);
+    };
+  }, [flushProgress]);
 
   const formatCountdown = (totalSeconds: number) => {
     const hours = Math.floor(totalSeconds / 3600);
@@ -592,18 +1481,43 @@ const SimuladoHUD: React.FC<SimuladoHUDProps> = ({ durationMinutes, title, onTim
     return `${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
   };
 
+  const displaySeconds = isTimed ? (timeLeft ?? 0) : elapsedSeconds;
+
   return (
-    <div className="flex flex-col md:flex-row items-center justify-between gap-4 p-5 bg-white/40 dark:bg-black/40 border border-gray-300 dark:border-white/10 rounded-[2.5rem] backdrop-blur-sm shadow-xl">
-      <div>
-        <span className="text-primary text-[9px] font-black uppercase tracking-[0.2em]">Modo Teste Controlado</span>
-        <h2 className="text-lg font-black uppercase tracking-tight text-gray-900 dark:text-white">{title}</h2>
+    <div className="reading-card flex flex-col sm:flex-row items-center justify-between gap-3 p-3.5 md:p-5 bg-white/40 dark:bg-black/40 border border-gray-300 dark:border-white/10 rounded-2xl md:rounded-[2.5rem] backdrop-blur-sm shadow-xl">
+      <div className="text-center sm:text-left">
+        <span className="text-primary text-[9px] font-black uppercase tracking-[0.2em]">
+          {isTimed ? 'Modo Teste Controlado · Salvo Automaticamente' : 'Modo Livre · Progresso Salvo'}
+        </span>
+        <h2 className="text-base md:text-lg font-black uppercase tracking-tight text-gray-900 dark:text-white">{title}</h2>
       </div>
-      <div className="flex items-center gap-4">
-        <div className={`flex items-center gap-3 px-6 py-3 rounded-2xl border-2 font-mono font-black text-lg transition-all ${timeLeft < 300 ? 'border-red-500 text-red-500 bg-red-500/10 animate-pulse' : 'border-primary text-primary bg-primary/5'}`}>
-          <Clock className="w-5 h-5" />
-          <span>{formatCountdown(timeLeft)}</span>
+      <div className="flex flex-wrap items-center gap-2 sm:gap-3 w-full sm:w-auto justify-center sm:justify-end">
+        <div className={`reading-badge flex items-center gap-2 px-3.5 py-2 md:px-5 md:py-2.5 rounded-xl md:rounded-2xl border-2 font-mono font-black text-sm md:text-base transition-all ${isTimed && displaySeconds < 300 ? 'border-red-500 text-red-500 bg-red-500/10 animate-pulse' : 'border-primary text-primary bg-primary/5'}`}>
+          <Clock className="w-4 h-4 md:w-5 md:h-5" />
+          <span>{formatCountdown(displaySeconds)}</span>
         </div>
-        <button onClick={() => { if (confirm("Deseja encerrar o teste?")) onTimeOut(); }} className="px-5 py-3.5 bg-red-500/10 border border-red-500/20 text-red-500 rounded-2xl text-[10px] font-black uppercase tracking-wider">Finalizar</button>
+        <button
+          type="button"
+          onClick={onPause}
+          className="reading-badge px-3 py-2.5 md:px-4 md:py-3 border border-gray-300 dark:border-white/15 rounded-xl md:rounded-2xl text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
+        >
+          <PauseCircle className="w-3.5 h-3.5" /> Pausar
+        </button>
+        <button
+          type="button"
+          onClick={onRestart}
+          title="Reiniciar simulado do zero"
+          className="reading-badge px-3 py-2.5 md:px-4 md:py-3 border border-gray-300 dark:border-white/15 rounded-xl md:rounded-2xl text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
+        >
+          <RotateCcw className="w-3.5 h-3.5" /> Reiniciar
+        </button>
+        <button
+          type="button"
+          onClick={() => { if (confirm('Deseja encerrar o simulado e gerar o relatório final?')) onTimeOut(); }}
+          className="px-3.5 py-2.5 md:px-5 md:py-3 bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-500 rounded-xl md:rounded-2xl text-[10px] font-black uppercase tracking-wider cursor-pointer"
+        >
+          Finalizar
+        </button>
       </div>
     </div>
   );

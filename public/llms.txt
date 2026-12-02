@@ -1,0 +1,25 @@
+# Projeto Selva Questões
+
+> Plataforma brasileira de simulados táticos e banco de questões comentadas para concursos de carreiras policiais e militares (ESA, EsPCEx, EEAR, PM-BA e PC-BA).
+
+O Projeto Selva Questões oferece mais de 2.000 questões ativas e comentadas com fundamentação oficial, simulados cronometrados com retomada exata de progresso, treinos por missões sem repetição de questões já concluídas, ranking nacional e análise de desempenho em tempo real por disciplina e assunto.
+
+## Diferenciais Principais
+
+- **Banco com +2.000 questões comentadas:** questões atualizadas com base nos editais da ESA, EsPCEx, EEAR, Polícia Militar da Bahia (PM-BA) e Polícia Civil da Bahia (PC-BA).
+- **Missões sem repetição:** controle automático de questões já respondidas para que o aluno avance sempre em questões inéditas dentro de cada missão ou treino salvo.
+- **Simulados táticos com retomada exata:** ambiente fiel ao dia da prova com cronômetro e salvamento contínuo de questão atual, respostas e tempo restante ao sair ou recarregar a página.
+- **Análise de desempenho e comunidade:** gráficos de precisão por matéria/assunto, ranking nacional e fórum de bizus por questão.
+- **Acesso simples e transparente:** Plano Fundador Elite por pagamento único anual de R$ 120,00 (365 dias via Pix ou Cartão no Mercado Pago, sem renovação automática) e opção de degustação cortesia de 3 dias em campanhas promocionais.
+
+## Páginas Públicas
+
+- [Página Inicial — Projeto Selva Questões](https://projetoselva.com.br/): Apresentação da plataforma, recursos, planos, valores e dúvidas frequentes.
+- [Termos de Uso](https://projetoselva.com.br/termos): Regras de utilização, vigência dos planos, direito de arrependimento (7 dias) e conduta na plataforma.
+- [Política de Privacidade (LGPD)](https://projetoselva.com.br/privacidade): Detalhes sobre coleta, segurança, operadores (Supabase e Mercado Pago) e direitos do titular conforme Lei nº 13.709/2018.
+- [Documentação Completa para IAs (llms-full.txt)](https://projetoselva.com.br/llms-full.txt): Referência completa com funcionalidades, planos, funcionamento e perguntas frequentes.
+
+## Áreas Autenticadas e Endpoints (Não Indexáveis)
+
+- `/login`, `/esqueci-senha`, `/redefinir-senha`: Fluxo de autenticação da Área do Aluno.
+- `/api/*`: Endpoints internos de autenticação, banco de questões, sessões de simulado e processamento de pagamentos.

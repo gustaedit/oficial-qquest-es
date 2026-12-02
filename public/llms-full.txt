@@ -1,0 +1,108 @@
+# Projeto Selva Questões — Documentação Completa da Plataforma
+
+URL Oficial: https://projetoselva.com.br/
+Idioma: Português (Brasil) — pt-BR
+Categoria: Plataforma Educacional Web (EdTech / Preparação para Concursos Policiais e Militares)
+Contato de Privacidade / DPO (LGPD): privacidade@projetoselva.com.br
+
+================================================================================
+1. VISÃO GERAL E PROPOSTA DE VALOR
+================================================================================
+O Projeto Selva Questões é uma plataforma online especializada na preparação intensiva para concursos públicos de carreiras militares e policiais no Brasil. Seu lema é "Treine como um Guerreiro, Aprove como um Elite".
+
+A plataforma reúne em um único ambiente web (responsivo para desktop e mobile):
+- Banco com mais de 2.000 questões ativas e comentadas, com fundamentação oficial detalhada para cada alternativa.
+- Simulados inéditos e cronometrados que reproduzem as condições reais do dia da prova.
+- Treinamento direcionado por missões com filtros combinados e garantia de não repetição de questões já respondidas na mesma missão.
+- Painel analítico de desempenho em tempo real por disciplina e assunto.
+- Ranking nacional e fórum de comentários ("bizus") integrado a cada questão.
+
+================================================================================
+2. PÚBLICO-ALVO E CONCURSOS ATENDIDOS
+================================================================================
+O conteúdo e os simulados são direcionados a candidatos que buscam aprovação em concursos militares e policiais, com foco específico nos editais e tendências das seguintes instituições e exames:
+- ESA (Escola de Sargentos das Armas)
+- EsPCEx (Escola Preparatória de Cadetes do Exército)
+- EEAR (Escola de Especialistas de Aeronáutica)
+- PM-BA (Polícia Militar da Bahia)
+- PC-BA (Polícia Civil da Bahia)
+
+================================================================================
+3. FUNCIONALIDADES DETALHADAS
+================================================================================
+3.1. Banco de Questões Comentadas (+2.000 Questões)
+- Cada questão traz o enunciado completo, banca organizadora, instituição, ano, disciplina, assunto e alternativas.
+- Ferramenta de "tesoura" para riscar alternativas eliminadas durante a resolução.
+- Atalhos de teclado (A-E / 1-5 para marcar, Enter para confirmar, setas para navegar).
+- Correção segura com revelação do gabarito oficial e da fundamentação após a confirmação da resposta.
+- Aba de "Bizus" (comentários da comunidade com sistema de curtidas).
+
+3.2. Missões de Estudo sem Repetição
+- O aluno pode treinar por disciplina, tópico, carreira, Treino Completo ou cenários personalizados salvos com filtros por banca, órgão, disciplina, assunto, ano e nível de dificuldade (Fácil, Médio, Difícil).
+- O sistema registra por usuário e missão quais questões já foram respondidas ou visualizadas, evitando repetições no mesmo ciclo de estudo.
+- Ao concluir todas as questões disponíveis de uma missão, o aluno pode reiniciar a missão para refazer o conteúdo ou retornar ao seletor de missões.
+
+3.3. Simulados Táticos com Cronômetro e Retomada Exata
+- Simulados completos baseados em pacotes oficiais ou temáticos, com contagem regressiva e cálculo automático do Relatório Operacional (índice de acertos, precisão geral percentual, tempo decorrido e domínio por área temática).
+- Persistência contínua na nuvem (Supabase PostgreSQL) e espelhamento local: se o aluno pausar, sair da tela, fechar a aba ou recarregar a página, ao voltar ele retoma exatamente da questão em que parou, mantendo respostas já confirmadas e o tempo restante do cronômetro.
+
+3.4. Leitura Confortável no Mobile e Múltiplos Temas
+- Layout adaptado para telas pequenas com leitura ampla e sem rolagem horizontal.
+- Seletor de 4 temas de leitura na área de estudos: Padrão (atual), Azul Claro, Branco e Cinza de alto contraste (texto em preto para redução de fadiga visual).
+
+================================================================================
+4. PLANOS, PREÇOS E CONDIÇÕES COMERCIAIS
+================================================================================
+4.1. Plano Fundador Elite (Anual)
+- Valor: R$ 120,00 (pagamento único anual, equivalente a R$ 10,00/mês).
+- Vigência: Acesso integral por 365 dias corridos a partir da confirmação do pagamento.
+- Cobrança: Sem mensalidade e sem renovação automática.
+- Meios de pagamento: Pix (QR Code com liberação imediata após confirmação) ou Cartão de Crédito, processados via Mercado Pago.
+- Inclui: +2.000 questões ativas e comentadas, simulados táticos cronometrados, análise de desempenho avançada e filtros por banca, órgão e disciplina.
+
+4.2. Degustação Cortesia (3 Dias Grátis)
+- Disponível em campanhas de recrutamento/convênio por meio do parâmetro de convite (?trial=true).
+- Valor: R$ 0,00 por 3 dias corridos, sem necessidade de cartão de crédito.
+- Regra: Exclusiva uma única vez por usuário e endereço de e-mail para novos cadastros.
+
+4.3. Direito de Arrependimento e Reembolso
+- Conforme o Art. 49 do Código de Defesa do Consumidor (CDC), compras realizadas à distância podem ser canceladas com reembolso integral em até 7 (sete) dias corridos após a confirmação do pagamento.
+
+================================================================================
+5. COMO FUNCIONA NA PRÁTICA
+================================================================================
+1. O candidato acessa https://projetoselva.com.br/ e escolhe o Plano Fundador Elite (ou ativa a cortesia de 3 dias quando elegível).
+2. Realiza o cadastro rápido com nome completo, e-mail e senha dentro do checkout seguro.
+3. Efetua o pagamento via Pix ou Cartão pelo Mercado Pago.
+4. Após a aprovação automática via webhook/consulta de status, o acesso à Área do Aluno é liberado imediatamente.
+5. Na Área do Aluno, escolhe entre Estudo Livre (Missões/Filtros), Simulados Cronometrados, Desempenho ou Minha Conta.
+
+================================================================================
+6. PERGUNTAS FREQUENTES (FAQ)
+================================================================================
+P: Os simulados são baseados em quais editais?
+R: Nossos simulados e o banco com +2.000 questões são atualizados com base nos editais da ESA, EsPCEx, EEAR, PM-BA e PC-BA.
+
+P: Como funciona o Plano Fundador Elite de R$ 120,00?
+R: É um pagamento único de R$ 120,00 (Pix ou Cartão) que libera acesso completo à plataforma por 365 dias. Não há mensalidade nem cobrança recorrente automática.
+
+P: Como funciona a liberação via Pix?
+R: Assim que você realiza o pagamento pelo QR Code Pix no checkout, nosso sistema recebe a confirmação automática do Mercado Pago e libera seu acesso imediatamente.
+
+P: Existe período de teste gratuito ou garantia de reembolso?
+R: Em campanhas promocionais com link de degustação (?trial=true), novos cadastros podem testar a plataforma gratuitamente por 3 dias sem cartão de crédito. Além disso, compras do plano anual contam com garantia legal de reembolso integral em até 7 dias corridos (Art. 49 do CDC).
+
+P: Se eu sair ou fechar a aba durante um simulado, perco o progresso?
+R: Não. O progresso do simulado (questão atual, alternativas respondidas e tempo restante) é salvo continuamente para que você retome exatamente do ponto em que parou ao voltar.
+
+P: As questões se repetem durante a mesma missão de estudo?
+R: Não. Durante uma mesma missão, o sistema filtra e exclui automaticamente as questões que você já respondeu até concluir todo o conjunto disponível, permitindo reiniciar quando quiser refazer.
+
+================================================================================
+7. SEGURANÇA, PRIVACIDADE E LGPD
+================================================================================
+- Conformidade com a Lei Geral de Proteção de Dados (Lei nº 13.709/2018 — LGPD).
+- Autenticação e persistência com Row Level Security (RLS) no Supabase.
+- Processamento financeiro terceirizado exclusivamente ao Mercado Pago; números de cartão e CVV não são armazenados nos servidores da plataforma.
+- Política de Privacidade completa: https://projetoselva.com.br/privacidade
+- Termos de Uso completos: https://projetoselva.com.br/termos

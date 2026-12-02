@@ -1,15 +1,225 @@
-
 <!DOCTYPE html>
 <html lang="pt-BR" class="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Projeto Selva Questões | Elite</title>
-    <link rel="icon" href="channels4_profile1.jpg" />
-    <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+    <!-- SEO Técnico Primário -->
+    <title>Projeto Selva Questões | Simulados Policiais e Militares</title>
+    <meta
+      name="description"
+      content="Plataforma com +2.000 questões comentadas, simulados táticos cronometrados e análise de desempenho para ESA, EsPCEx, EEAR, PM-BA e PC-BA."
+    />
+    <meta
+      name="keywords"
+      content="simulados militares, questões policiais, ESA, EsPCEx, EEAR, PM-BA, PC-BA, concurso policial, banco de questões comentadas, Projeto Selva Questões"
+    />
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
+    <meta name="theme-color" content="#FACC15" />
+    <link rel="canonical" href="https://projetoselva.com.br/" />
+    <link rel="alternate" type="text/plain" title="LLMs Context" href="/llms.txt" />
+
+    <!-- Favicon, Ícones PNG e Web App Manifest -->
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+    <link rel="icon" type="image/png" sizes="512x512" href="/icon-512.png" />
+    <link rel="apple-touch-icon" sizes="192x192" href="/icon-192.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+
+    <!-- Open Graph / Social Share -->
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="pt_BR" />
+    <meta property="og:site_name" content="Projeto Selva Questões" />
+    <meta property="og:title" content="Projeto Selva Questões | Simulados Policiais e Militares" />
+    <meta
+      property="og:description"
+      content="Plataforma com +2.000 questões comentadas, simulados táticos cronometrados e análise de desempenho para ESA, EsPCEx, EEAR, PM-BA e PC-BA."
+    />
+    <meta property="og:url" content="https://projetoselva.com.br/" />
+    <meta property="og:image" content="https://projetoselva.com.br/og-image.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Projeto Selva Questões — Plataforma Tática de Simulados e Questões Comentadas" />
+
+    <!-- Twitter / X Cards -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Projeto Selva Questões | Simulados Policiais e Militares" />
+    <meta
+      name="twitter:description"
+      content="Plataforma com +2.000 questões comentadas, simulados táticos cronometrados e análise de desempenho para ESA, EsPCEx, EEAR, PM-BA e PC-BA."
+    />
+    <meta name="twitter:image" content="https://projetoselva.com.br/og-image.png" />
+    <meta name="twitter:image:alt" content="Projeto Selva Questões — Simulados para ESA, EsPCEx, EEAR, PM-BA e PC-BA" />
+
+    <!-- Tipografia -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+    <!-- Schema.org JSON-LD: Organização + Aplicação Educacional + Planos -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "EducationalOrganization",
+            "@id": "https://projetoselva.com.br/#organization",
+            "name": "Projeto Selva Questões",
+            "url": "https://projetoselva.com.br/",
+            "logo": {
+              "@type": "ImageObject",
+              "url": "https://projetoselva.com.br/icon-512.png",
+              "width": 512,
+              "height": 512
+            },
+            "email": "privacidade@projetoselva.com.br",
+            "description": "Plataforma educacional brasileira focada em concursos públicos de carreiras policiais e militares (ESA, EsPCEx, EEAR, PM-BA e PC-BA).",
+            "areaServed": "BR"
+          },
+          {
+            "@type": "SoftwareApplication",
+            "@id": "https://projetoselva.com.br/#app",
+            "name": "Projeto Selva Questões",
+            "url": "https://projetoselva.com.br/",
+            "applicationCategory": "EducationalApplication",
+            "operatingSystem": "Web",
+            "inLanguage": "pt-BR",
+            "publisher": {
+              "@id": "https://projetoselva.com.br/#organization"
+            },
+            "description": "Sistema completo de simulados táticos cronometrados com retomada automática, banco com mais de 2.000 questões comentadas, missões sem repetição, ranking nacional e análise de desempenho em tempo real.",
+            "featureList": [
+              "Banco com +2.000 questões comentadas com fundamentação oficial",
+              "Simulados táticos cronometrados com retomada exata ao sair ou recarregar",
+              "Missões de estudo sem repetição de questões já concluídas",
+              "Filtros avançados por banca, órgão, disciplina, assunto e ano",
+              "Ranking nacional e análise de desempenho por disciplina",
+              "Fórum de discussão (Bizus) e temas de leitura de alto contraste"
+            ],
+            "offers": [
+              {
+                "@type": "Offer",
+                "name": "Plano Fundador Elite (Acesso 365 Dias)",
+                "price": "120.00",
+                "priceCurrency": "BRL",
+                "availability": "https://schema.org/InStock",
+                "url": "https://projetoselva.com.br/#pricing"
+              },
+              {
+                "@type": "Offer",
+                "name": "Acesso Cortesia — Degustação 3 Dias",
+                "price": "0.00",
+                "priceCurrency": "BRL",
+                "availability": "https://schema.org/InStock",
+                "url": "https://projetoselva.com.br/?trial=true#pricing"
+              }
+            ]
+          }
+        ]
+      }
+    </script>
+
+    <!-- Schema.org JSON-LD: FAQPage (AEO) -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "Os simulados são baseados em quais editais?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Nossos simulados e o banco com +2.000 questões são atualizados com base nos editais da ESA, EsPCEx, EEAR, PM-BA e PC-BA."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Como funciona o Plano Fundador Elite de R$ 120,00?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "É um pagamento único de R$ 120,00 (Pix ou Cartão) que libera acesso completo à plataforma por 365 dias. Não há mensalidade nem cobrança recorrente automática."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Como funciona a liberação via Pix?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Assim que você realiza o pagamento pelo QR Code Pix no checkout, nosso sistema recebe a confirmação automática do Mercado Pago e libera seu acesso imediatamente."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Existe garantia de reembolso ou período de teste?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Em campanhas promocionais com link de degustação (?trial=true), novos cadastros têm acesso cortesia por 3 dias sem cartão de crédito. Além disso, compras do plano anual possuem direito de arrependimento com reembolso integral em até 7 dias corridos (Art. 49 do CDC)."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Posso continuar um simulado de onde parei se sair ou recarregar a página?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Sim. O progresso do simulado — incluindo questão atual, alternativas respondidas e tempo restante do cronômetro — é salvo automaticamente para retomada exata ao voltar."
+            }
+          }
+        ]
+      }
+    </script>
   </head>
   <body>
-    <div id="root"></div>
-  <script type="module" src="/index.tsx"></script>
-</body>
+    <div id="root">
+      <!-- Conteúdo semântico inicial para indexadores e leitores sem JavaScript -->
+      <main style="min-height:100vh;background:#0a0a0a;color:#f5f5f5;font-family:Inter,system-ui,sans-serif;padding:40px 24px;max-width:960px;margin:0 auto;line-height:1.6;">
+        <header style="border-bottom:1px solid rgba(255,255,255,0.1);padding-bottom:24px;margin-bottom:32px;">
+          <p style="color:#FACC15;font-weight:700;font-size:13px;letter-spacing:0.12em;text-transform:uppercase;margin:0 0 8px;">Projeto Selva Questões</p>
+          <h1 style="font-size:36px;line-height:1.15;margin:0 0 16px;color:#ffffff;">Treine como um Guerreiro, Aprove como um Elite.</h1>
+          <p style="color:#d4d4d4;font-size:18px;margin:0;">
+            Plataforma tática de simulados e banco com mais de 2.000 questões comentadas para concursos das carreiras militares e policiais: ESA, EsPCEx, EEAR, PM-BA e PC-BA.
+          </p>
+        </header>
+
+        <section style="margin-bottom:32px;">
+          <h2 style="font-size:24px;color:#ffffff;margin:0 0 12px;">Recursos da Plataforma</h2>
+          <ul style="padding-left:20px;color:#d4d4d4;">
+            <li><strong>Simulados Inéditos e Cronometrados:</strong> questões elaboradas conforme os editais mais recentes, com cronômetro e retomada exata do progresso.</li>
+            <li><strong>Missões sem Repetição:</strong> treinos por disciplina, assunto, banca ou filtros combinados que excluem automaticamente questões já concluídas.</li>
+            <li><strong>Questões Comentadas e Bizus:</strong> fundamentação oficial de cada alternativa e fórum colaborativo entre alunos.</li>
+            <li><strong>Análise de Desempenho e Ranking Nacional:</strong> métricas detalhadas por matéria e assunto em tempo real.</li>
+          </ul>
+        </section>
+
+        <section style="margin-bottom:32px;">
+          <h2 style="font-size:24px;color:#ffffff;margin:0 0 12px;">Plano Fundador Elite</h2>
+          <p style="color:#d4d4d4;margin:0;">
+            Pagamento único anual de <strong>R$ 120,00</strong> (equivalente a R$ 10,00/mês) via Pix ou Cartão no Mercado Pago, garantindo acesso completo por <strong>365 dias</strong> sem mensalidade ou renovação automática, com garantia legal de 7 dias conforme o Código de Defesa do Consumidor.
+          </p>
+        </section>
+
+        <section style="margin-bottom:32px;">
+          <h2 style="font-size:24px;color:#ffffff;margin:0 0 12px;">Perguntas Frequentes</h2>
+          <dl style="color:#d4d4d4;">
+            <dt style="font-weight:700;color:#ffffff;margin-top:12px;">Os simulados são baseados em quais editais?</dt>
+            <dd style="margin:4px 0 0;">ESA, EsPCEx, EEAR, Polícia Militar da Bahia (PM-BA) e Polícia Civil da Bahia (PC-BA).</dd>
+            <dt style="font-weight:700;color:#ffffff;margin-top:12px;">Como funciona a liberação via Pix?</dt>
+            <dd style="margin:4px 0 0;">A confirmação pelo Mercado Pago ocorre automaticamente e libera o acesso à Área do Aluno imediatamente.</dd>
+            <dt style="font-weight:700;color:#ffffff;margin-top:12px;">Como funciona a retomada de simulados?</dt>
+            <dd style="margin:4px 0 0;">As respostas, a questão atual e o tempo restante são salvos continuamente para você continuar exatamente de onde parou.</dd>
+          </dl>
+        </section>
+
+        <footer style="border-top:1px solid rgba(255,255,255,0.1);padding-top:20px;font-size:14px;color:#a3a3a3;">
+          <nav aria-label="Links institucionais">
+            <a href="/termos" style="color:#FACC15;margin-right:16px;">Termos de Uso</a>
+            <a href="/privacidade" style="color:#FACC15;margin-right:16px;">Política de Privacidade (LGPD)</a>
+            <a href="/llms.txt" style="color:#FACC15;margin-right:16px;">llms.txt</a>
+            <a href="/sitemap.xml" style="color:#FACC15;">Mapa do Site</a>
+          </nav>
+        </footer>
+      </main>
+    </div>
+    <script type="module" src="/index.tsx"></script>
+  </body>
 </html>
